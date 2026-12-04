@@ -1,0 +1,55 @@
+---
+name: broker-integration
+description: Use when adding a new broker (Upstox, Angel One, Fyers, etc.) to this algotrade project, writing a broker login module in utils/, or creating a notebook or strategy that fetches portfolio or market data from a broker.
+---
+
+# Broker integration in algotrade
+
+Every broker gets one module in `utils/` that returns a logged-in client. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
+
+## Adding a broker
+
+1. Read the broker's skill in `.agents/skills/` if one exists (`dhanhq`, `kite`), plus its SDK docs.
+2. Install the SDK into `.venv` and add it to `dependencies` in `pyproject.toml`.
+3. Add the broker's credentials to `.env` as empty, prefixed keys (`UPSTOX_API_KEY=`). Ask the user to fill them in; never write real secrets from chat into files.
+4. Create `utils/<broker>.py`, following `utils/kite.py`:
+
+```python
+"""Upstox login.
+
+Needs these keys in the project's .env:
+    UPSTOX_API_KEY, UPSTOX_API_SECRET
+"""
+
+from utils.env import load_env
+
+REQUIRED_KEYS = ['UPSTOX_API_KEY', 'UPSTOX_API_SECRET']
+
+
+def login():
+    """Return a logged-in Upstox client."""
+    env = load_env(REQUIRED_KEYS)
+    ...
+    return client
+```
+
+5. Check that each auth step succeeded and raise a `RuntimeError` naming the step. Don't let it fail later with an unrelated `KeyError`.
+6. Test without logging in: import the module from outside the project (`cd /tmp && .venv/bin/python -c "from utils.upstox import login"`) and call `load_env(REQUIRED_KEYS)`. Only call `login()` with the user's go-ahead.
+
+## Notebooks and strategies
+
+Keep them thin. The setup cell is just:
+
+```python
+from utils.kite import login
+
+kite = login()
+```
+
+Wrong: `sys.path.insert(...)`, finding the project root, or reading `.env` in the notebook. The editable install (`pip install -e .`) already makes `utils` importable, and Jupyter runs from the notebook's own folder, so relative paths like `Path('.env')` break.
+
+## Pitfalls
+
+- **Empty API results.** `pd.DataFrame([])` has no columns, so `df['quantity']` raises `KeyError: 'quantity'`. Check `df.empty` before selecting columns. This happens for `kite.positions()['net']` on a day with no trades, and for `kite.holdings()` on an empty account.
+- **Tokens expire daily.** Kite access tokens and Dhan access tokens both expire. Kite's `request_token` lasts only minutes. Dhan reports an expired token as `DH-901 Invalid_Authentication`.
+- **Read-only by default.** Sample notebooks and strategies fetch data only. Placing, modifying or cancelling orders follows the safety rules in `AGENTS.md`.

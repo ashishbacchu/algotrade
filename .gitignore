@@ -1,0 +1,13 @@
+# Credentials: never commit
+.env
+.env.*
+!.env.example
+config.json
+
+# Local environment
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
