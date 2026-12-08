@@ -15,6 +15,7 @@ Load the deeper files only when the task needs them:
 
 - `.agents/skills/kite/` — Zerodha's official skill for the `kite` CLI (the CLI is not installed yet).
 - `.agents/skills/broker-integration/` — how to add a broker module to `utils/` and write notebooks against it.
+- `.agents/skills/ibkr/` — Interactive Brokers through IB Gateway and `ib_async`: IBKR India (NSE/BSE) and global (US) accounts, contracts, market data, orders, running the Gateway on the server.
 
 ## MCP servers
 
@@ -29,9 +30,13 @@ utils/                 # shared code, imported as `utils.*`
   dhan.py              # Dhan login()
   telegram.py          # send_message(), find_chat_ids()
   yahoo.py             # get_price(): free prices when the broker API can't quote
+  logs.py              # setup_logging(strategy): per-run log file, returns the run ID
+  store.py             # record(strategy, table, rows): data for analysis, one SQLite file per strategy
   <broker>.py          # one module per broker
 strategies/            # strategy code
   notebooks/           # notebooks
+logs/<strategy>/       # one log per run, <start time>.log; kept 90 days (git-ignored)
+data/<strategy>/       # <strategy>.db: all runs' data (prices, alerts, holdings, later orders); git-ignored
 docs/
   oracle-cloud.md      # running this project on an Oracle Cloud Always Free server
 ```
@@ -41,6 +46,7 @@ docs/
 - New top-level packages must be added to `packages` in `pyproject.toml`, then reinstall.
 - Each broker's or service's credentials go in `.env` with a prefix (`KITE_`, `DHAN_`, `TELEGRAM_`, ...).
 - If code is likely to be reused, put it in `utils/` from the start and say so, rather than waiting to be asked.
+- Strategies that run unattended call `setup_logging('<strategy>')` first, and save anything worth analysing later (prices, signals, alerts, orders) with `utils.store.record(strategy, ...)`, tagged with the run ID.
 
 ## Environment
 

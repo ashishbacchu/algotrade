@@ -107,7 +107,11 @@ python3 -m venv .venv
 
 ## 7. Run it automatically on market days
 
-Notebooks need someone to run them, so the alerts must be a script first (for example `strategies/price_alerts.py`). **That script doesn't exist yet**; ask Claude to convert `strategies/notebooks/price_alerts.ipynb` (or `sample_1.ipynb`) into one.
+Notebooks need someone to run them, so the server runs `strategies/price_alerts.py`, the script version of `strategies/notebooks/price_alerts.ipynb`. The stocks to watch are in `strategies/watchlist.csv`. Edit it any time, even while the script runs; changes apply within a minute (details at the top of the script). Try it by hand first (Ctrl+C to stop):
+
+```sh
+.venv/bin/python strategies/price_alerts.py
+```
 
 Create the service:
 

@@ -9,7 +9,7 @@ Every broker gets one module in `utils/` that returns a logged-in client. Notebo
 
 ## Adding a broker
 
-1. Read the broker's skill in `.agents/skills/` if one exists (`dhanhq`, `kite`), plus its SDK docs.
+1. Read the broker's skill in `.agents/skills/` if one exists (`dhanhq`, `kite`, `ibkr`), plus its SDK docs.
 2. Install the SDK into `.venv` and add it to `dependencies` in `pyproject.toml`.
 3. Add the broker's credentials to `.env` as empty, prefixed keys (`UPSTOX_API_KEY=`). Ask the user to fill them in; never write real secrets from chat into files.
 4. Create `utils/<broker>.py`, following `utils/kite.py`:

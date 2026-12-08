@@ -11,3 +11,9 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Script logs (cron)
+logs/
+
+# Analysis data (contains holdings): utils/store.py
+data/
