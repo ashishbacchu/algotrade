@@ -8,7 +8,7 @@ missing), and fills assume the next candle's open is available at that price.
 Run:
     .venv/bin/python strategies/orb_alerts/backtest.py                      # Fyers, last 365 days, all stocks
     .venv/bin/python strategies/orb_alerts/backtest.py --source yahoo --symbols 10   # quick check, ~60 days
-Needs a Fyers login for today (.venv/bin/python -m utils.fyers). Candles are cached in data/fyers/candles.db.
+Needs a Fyers login for today (.venv/bin/python -m utils.brokers.fyers). Candles are cached in data/fyers/candles.db.
 Each run writes data/orb_alerts/backtest/<start time>.log, and its trades to <start time>.db next to it.
 """
 
@@ -39,9 +39,10 @@ from strategies.orb_alerts.rules import (
     TIME_EXIT,
     UNIVERSE,
 )
-from utils import fyers, yahoo
-from utils.costs import intraday_order_charges
-from utils.run import record, start_run
+from utils.brokers import fyers
+from utils.market_data import yahoo
+from utils.costs.charges import intraday_order_charges
+from utils.core.run import record, start_run
 
 STRATEGY = 'orb_alerts/backtest'  # its runs go in data/orb_alerts/backtest/
 

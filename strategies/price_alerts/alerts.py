@@ -6,7 +6,7 @@ so a changed level counts as a new one and is watched again.
 
 from datetime import datetime
 
-from utils.kite import holding_quantity
+from utils.brokers.kite import holding_quantity
 
 # kind -> (alert title, name in messages, short name in the summary)
 LEVELS = {

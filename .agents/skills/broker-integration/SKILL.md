@@ -5,14 +5,14 @@ description: Use when adding a new broker (Upstox, Angel One, Fyers, etc.) to th
 
 # Broker integration in algotrade
 
-Every broker gets one module in `utils/` that returns a logged-in client, plus the broker's data (for example `utils/fyers.py`: `login()` and `candles()`). That module is infrastructure only: anything about one strategy's logic belongs in that strategy's folder. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
+Every broker gets one module in `utils/` that returns a logged-in client, plus the broker's data (for example `utils/brokers/fyers.py`: `login()` and `candles()`). That module is infrastructure only: anything about one strategy's logic belongs in that strategy's folder. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
 
 ## Adding a broker
 
 1. Read the broker's skill in `.agents/skills/` if one exists (`dhanhq`, `kite`, `ibkr`), plus its SDK docs.
 2. Install the SDK into `.venv` and add it to `dependencies` in `pyproject.toml`.
 3. Add the broker's credentials to `.env` as empty, prefixed keys (`UPSTOX_API_KEY=`), and the same key names, still empty, to `.env.example` under a comment naming the broker. Ask the user to fill in `.env`; never write real secrets from chat into files, and never put a value in `.env.example`.
-4. Create `utils/<broker>.py`, following `utils/kite.py`:
+4. Create `utils/brokers/<broker>.py`, following `utils/brokers/kite.py`:
 
 ```python
 """Upstox login.
@@ -21,7 +21,7 @@ Needs these keys in the project's .env:
     UPSTOX_API_KEY, UPSTOX_API_SECRET
 """
 
-from utils.env import load_env
+from utils.core.env import load_env
 
 REQUIRED_KEYS = ['UPSTOX_API_KEY', 'UPSTOX_API_SECRET']
 
@@ -34,14 +34,14 @@ def login():
 ```
 
 5. Check that each auth step succeeded and raise a `RuntimeError` naming the step. Don't let it fail later with an unrelated `KeyError`.
-6. Test without logging in: import the module from outside the project (`cd /tmp && .venv/bin/python -c "from utils.upstox import login"`) and call `load_env(REQUIRED_KEYS)`. Only call `login()` with the user's go-ahead.
+6. Test without logging in: import the module from outside the project (`cd /tmp && .venv/bin/python -c "from utils.brokers.upstox import login"`) and call `load_env(REQUIRED_KEYS)`. Only call `login()` with the user's go-ahead.
 
 ## Notebooks and strategies
 
 Each strategy idea gets its own folder, `strategies/<name>/`, with a practice notebook `<name>.ipynb` and, once it's built, its main file `<name>.py` (see `AGENTS.md`). Both stay thin on broker code. The setup is just:
 
 ```python
-from utils.kite import login
+from utils.brokers.kite import login
 
 kite = login()
 ```

@@ -15,7 +15,7 @@ A strategy's other scripts keep their runs in a sub-folder: start_run('orb_alert
 data/orb_alerts/backtest/. Read the data with pandas:
 
     import pandas as pd
-    from utils.run import query
+    from utils.core.run import query
     alerts = pd.DataFrame(query('price_alerts', 'SELECT * FROM alerts'))
 """
 
@@ -25,7 +25,7 @@ import sys
 import time
 from datetime import datetime
 
-from utils.env import ROOT
+from utils.core.env import ROOT
 
 DATA = ROOT / 'data'
 KEEP_LOG_DAYS = 90  # older log files of the same strategy are deleted at the start of each run

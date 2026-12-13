@@ -11,7 +11,7 @@ import pyotp
 import requests
 from kiteconnect import KiteConnect
 
-from utils.env import load_env
+from utils.core.env import load_env
 
 REQUIRED_KEYS = ['KITE_API_KEY', 'KITE_API_SECRET', 'KITE_USER_ID', 'KITE_PASSWORD', 'KITE_TOTP_KEY']
 TIMEOUT = 15  # seconds per login request, so a slow Zerodha can't hang a script

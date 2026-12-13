@@ -83,7 +83,7 @@ Settings to keep until the user decides otherwise:
 
 - The first login, and the first login after **IBKR's Saturday-night server reset**, need the user's second factor (usually a notification in the IBKR Mobile app). Until it is approved, the API refuses connections.
 - With `AUTO_RESTART_TIME`, the Gateway restarts daily without asking for 2FA again, so it can run Sunday to Sunday.
-- Scripts can't approve 2FA. Add a weekday check before the first strategy starts (e.g. 09:00 IST) that connects with `utils.ibkr.connect()` and sends a Telegram message if it fails, so the user knows to approve the login.
+- Scripts can't approve 2FA. Add a weekday check before the first strategy starts (e.g. 09:00 IST) that connects with `utils.brokers.ibkr.connect()` and sends a Telegram message if it fails, so the user knows to approve the login.
 
 ## Two accounts (India and global)
 

@@ -9,14 +9,14 @@ Follows the rules in rules.py (shared with backtest.py, so a change there applie
 After the last candle it sends a summary of the day's paper trades.
 
 How a round works: 15 seconds after every 5-minute candle closes (09:30 to 15:15), it fetches today's
-candles for Nifty and the stocks in universe.csv from Fyers (utils.fyers, about 40 seconds for 100
+candles for Nifty and the stocks in universe.csv from Fyers (utils.brokers.fyers, about 40 seconds for 100
 stocks), replays the whole day through the rules, and sends any alert not sent yet. Because the day is
 replayed from its candles, a restart picks up where it left off; sent alerts are remembered in the databases.
 Stops and targets are checked on completed candles, so an alert can come up to 5 minutes after the price.
 
 This file is the run loop; the rules, the trade replay and the alert texts are in rules.py.
 
-Each run writes data/orb_alerts/<start time>.log, and saves to <start time>.db next to it (utils.run):
+Each run writes data/orb_alerts/<start time>.log, and saves to <start time>.db next to it (utils.core.run):
     runs      start and end of the run
     alerts    every alert sent (also what stops an alert from repeating, read from every run's database)
     trades    the day's paper trades, at the end of the run
@@ -45,9 +45,9 @@ from strategies.orb_alerts.rules import (
     relative_volume,
     summary,
 )
-from utils import fyers
-from utils.run import query, record, start_run
-from utils.telegram import send_message
+from utils.brokers import fyers
+from utils.core.run import query, record, start_run
+from utils.notifications.telegram import send_message
 
 STRATEGY = 'orb_alerts'  # names its folder in data/
 DELAY = 15  # seconds after a candle closes before fetching it, so Fyers has finished it

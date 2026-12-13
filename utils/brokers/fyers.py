@@ -1,10 +1,10 @@
 """FYERS login and candles, using credentials from the project's .env.
 
-    from utils.fyers import candles, login
+    from utils.brokers.fyers import candles, login
     df = candles('NSE:SBIN-EQ', '5', date(2026, 1, 1), date.today())
 
 The day's access token is saved to data/fyers/token.json (git-ignored), so scripts log in once a day.
-Run `.venv/bin/python -m utils.fyers` to log in now (cron does this at 08:45); a failure goes to Telegram.
+Run `.venv/bin/python -m utils.brokers.fyers` to log in now (cron does this at 08:45); a failure goes to Telegram.
 """
 
 import base64
@@ -20,7 +20,7 @@ import pyotp
 import requests
 from fyers_apiv3 import fyersModel
 
-from utils.env import ROOT, load_env
+from utils.core.env import ROOT, load_env
 
 REQUIRED_KEYS = [
     "FYERS_ID", "FYERS_PIN", "FYERS_TOTP_SECRET", "FYERS_CLIENT_ID",
@@ -226,6 +226,6 @@ if __name__ == "__main__":
             raise RuntimeError(f"FYERS profile check failed: {profile.get('message')}")
         print(f"{datetime.now():%Y-%m-%d %H:%M} FYERS login ok")
     except Exception as exc:
-        from utils.telegram import send_message
+        from utils.notifications.telegram import send_message
         send_message(f"⚠️ FYERS login failed, scripts that use Fyers data will not run today: {exc}")
         raise

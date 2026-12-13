@@ -6,7 +6,7 @@ Needs these keys in the project's .env:
 
 from dhanhq import DhanContext, dhanhq
 
-from utils.env import load_env
+from utils.core.env import load_env
 
 REQUIRED_KEYS = ['DHAN_CLIENT_ID', 'DHAN_ACCESS_TOKEN']
 

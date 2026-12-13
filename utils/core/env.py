@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]  # utils/core/env.py -> the project folder
 
 
 def load_env(required=(), path=ROOT / '.env'):

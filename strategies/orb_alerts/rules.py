@@ -16,7 +16,7 @@ Rules (from the intraday blueprint):
   If a candle touches both stop and target, the stop is assumed first (the pessimistic case).
 - Risk: RISK_PER_TRADE of capital per trade, position value at most MAX_POSITION x capital,
   at most MAX_TRADES_PER_DAY trades, no new entries after the day's closed trades lose DAILY_LOSS_LIMIT.
-- Costs: slippage on every fill, plus brokerage, STT, exchange, SEBI, stamp duty and GST (utils.costs).
+- Costs: slippage on every fill, plus brokerage, STT, exchange, SEBI, stamp duty and GST (utils.costs.charges).
 """
 
 from datetime import datetime, timedelta
@@ -26,7 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from strategies.orb_alerts.indicators import atr, vwap
-from utils.costs import intraday_order_charges
+from utils.costs.charges import intraday_order_charges
 
 UNIVERSE = Path(__file__).with_name('universe.csv')
 

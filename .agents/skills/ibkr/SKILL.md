@@ -7,7 +7,7 @@ description: >
   account values, positions, portfolio or P&L; get market data or historical
   bars from IBKR; resolve IBKR contracts (stocks, futures, options) for
   NSE/BSE or US exchanges; place, modify or cancel IBKR orders; run IB Gateway
-  on the cloud server; add utils/ibkr.py to this project.
+  on the cloud server; add utils/brokers/ibkr.py to this project.
 compatibility: >
   Python 3.11+ and ib_async (pip install ib_async). Needs TWS or IB Gateway
   running and logged in, with API access enabled. Live market data needs
@@ -54,7 +54,7 @@ The user trades both Indian and US markets through IBKR. These are normally **tw
    IBKR_ACCOUNT=           # e.g. DU1234567 (paper) or U1234567; blank = the only account
    ```
    The IBKR username and password are used by the Gateway only (see the setup reference), never by Python.
-3. Create `utils/ibkr.py` following the `broker-integration` skill. It connects instead of logging in:
+3. Create `utils/brokers/ibkr.py` following the `broker-integration` skill. It connects instead of logging in:
 
 ```python
 """Interactive Brokers connection through a running IB Gateway or TWS.
@@ -65,7 +65,7 @@ Needs these keys in the project's .env:
 
 from ib_async import IB
 
-from utils.env import load_env
+from utils.core.env import load_env
 
 REQUIRED_KEYS = ['IBKR_HOST', 'IBKR_PORT', 'IBKR_CLIENT_ID']
 PAPER_PORTS = {4002, 7497}
@@ -94,13 +94,13 @@ Always `ib.disconnect()` when a script finishes, after `ib.sleep(1)` so pending 
 
 - `ib_async` runs an event loop. In scripts, wait with `ib.sleep(seconds)`, **never `time.sleep()`**, which freezes all updates.
 - In Jupyter, call `util.startLoop()` once before connecting.
-- Unattended strategies follow `AGENTS.md`: `start_run('<strategy>')` first, and `utils.run.record` for prices, signals and orders.
+- Unattended strategies follow `AGENTS.md`: `start_run('<strategy>')` first, and `utils.core.run.record` for prices, signals and orders.
 - The Gateway restarts daily. Long-running scripts must handle disconnects: check `ib.isConnected()` each loop and reconnect, or exit and let the scheduler restart them.
 
 ## Account data (read-only)
 
 ```python
-from utils.ibkr import connect
+from utils.brokers.ibkr import connect
 
 ib = connect()
 print(ib.managedAccounts())
@@ -136,7 +136,7 @@ Follow the safety rules in `AGENTS.md`. For IBKR in particular:
    ```
    Statuses: `PendingSubmit`, `PreSubmitted`, `Submitted`, `Filled`, `Cancelled`, `ApiCancelled`, `Inactive` (rejected or not tradable; read `trade.log`), `ValidationError`.
 7. **Cancel:** `ib.cancelOrder(trade.order)`. Open orders: `ib.openTrades()`. Today's fills: `ib.fills()`.
-8. Record every order and fill with `utils.run.record(strategy, run_id, 'orders', ...)`.
+8. Record every order and fill with `utils.core.run.record(strategy, run_id, 'orders', ...)`.
 
 For F&O, validate quantity against the contract's lot size before ordering (see the contracts reference). Keep the Gateway's "Read-Only API" setting on until the user is ready to trade through the API: it is the only switch that actually blocks orders.
 

@@ -5,13 +5,12 @@ Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kitecon
 ## Project layout
 
 ```
-utils/                     # infrastructure only, imported as `utils.*`, by category:
-  env.py                   #   core: load_env(), credentials from .env
-  run.py                   #   core: start_run(), record(), query(), each run's log and database in data/
-  kite.py dhan.py fyers.py #   brokers: one module each, login() plus that broker's account and market data
-  yahoo.py                 #   market data without a broker: get_price(), candles()
-  telegram.py              #   notifications: send_message(), read_messages()
-  costs.py                 #   trading costs: intraday_order_charges()
+utils/                     # infrastructure only, one sub-folder per category; import as `utils.<category>.<module>`
+  core/                    #   env.py: load_env(), credentials from .env · run.py: start_run(), record(), query(), runs' logs and databases in data/
+  brokers/                 #   kite.py dhan.py fyers.py: one module per broker, login() plus that broker's account and market data
+  market_data/             #   yahoo.py: get_price(), candles() without a broker
+  notifications/           #   telegram.py: send_message(), read_messages()
+  costs/                   #   charges.py: intraday_order_charges()
 strategies/
   <strategy>/              # one folder per strategy idea
     <strategy>.ipynb       # practice: try the idea here first; never deployed
@@ -33,7 +32,8 @@ Keep the project this small:
 - `utils/` holds infrastructure only: credentials, broker logins and their data, price sources, Telegram, trading costs, and run logs and data. A strategy's own logic (signals, indicators, levels, watchlists, message texts, summaries) goes in that strategy's folder. If a second strategy needs the same logic, ask before moving it to `utils/`.
 - Every time you edit a file in `utils/`, check before finishing:
   - The change is infrastructure: no strategy names, rules, parameters or strategy-specific message texts (a failure message says "scripts that use Fyers", not "ORB alerts"). Strategy code goes in its folder instead.
-  - It sits in the right category from the layout above: broker code in that broker's module, other data sources with `yahoo.py`, notifications with `telegram.py`, charges in `costs.py`, logs and databases in `run.py`. A new module needs a category; ask before creating a new category.
+  - It sits in the right category folder from the layout above: broker code in `brokers/<broker>.py`, data sources without a broker in `market_data/`, messaging in `notifications/`, charges in `costs/`, credentials, logs and databases in `core/`. A new module goes in one of these folders, never loose in `utils/`; ask before creating a new category folder.
+  - Imports use the full path (`from utils.brokers.kite import login`, `python -m utils.brokers.fyers`), and anything that refers to a moved or renamed module (strategies, notebooks, docstrings, skills, the server's crontab) is updated in the same change.
   - If a module or public function was added, renamed or removed, the category lists here and in `utils/__init__.py` are updated in the same change.
 - Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
 - Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
@@ -55,7 +55,7 @@ Keep the project this small:
 Strategies run unattended on an Oracle Cloud Always Free Ubuntu server: `ssh algotrade`, project in `~/algotrade`, clock in IST. Code reaches it through GitHub: commit and push here, then `git pull` there. Work also happens on the server, so check `git status` there and get its changes pushed before restructuring anything.
 
 `crontab -l` on the server runs these Monday to Friday, from `~/algotrade` with `.venv/bin/python`:
-- 08:45 `-m utils.fyers`: the day's Fyers login
+- 08:45 `-m utils.brokers.fyers`: the day's Fyers login
 - 09:00 `strategies/orb_alerts/orb_alerts.py`
 - 09:10 `strategies/price_alerts/price_alerts.py`
 
@@ -87,7 +87,7 @@ This code can trade a live account with real money.
 - Broker APIs return empty lists when there's nothing to show (no positions today, no holdings). `pd.DataFrame([])` has no columns, so check `df.empty` before selecting columns.
 - Kite and Dhan access tokens expire daily. Dhan reports this as `DH-901 Invalid_Authentication`; ask the user to refresh the token rather than debugging the code.
 - The Kite API app is on the free Personal plan: `ltp`, `quote`, `ohlc` and historical data raise `PermissionException: Insufficient permission`. Holdings, positions and orders work, and `holdings()` includes a live `last_price`.
-- Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.
+- Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.brokers.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.
 - Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` and `strategies` instead.
 - After `start_run()`, an uncaught exception is written to the run's log, not the terminal. If a strategy stops silently, read the newest `data/<strategy>/*.log`.
 - Printing a huge object (all 40,000 NFO instruments) in a notebook leaves the output blank in VS Code and bloats the `.ipynb`. Show a DataFrame or a filtered slice instead.

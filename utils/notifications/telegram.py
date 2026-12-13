@@ -7,7 +7,7 @@ Needs these keys in the project's .env:
 
 import requests
 
-from utils.env import load_env
+from utils.core.env import load_env
 
 
 def _call(method, token, http_timeout=10, **params):

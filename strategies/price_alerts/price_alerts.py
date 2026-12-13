@@ -19,13 +19,13 @@ At market close (15:30) it stops by itself and sends an end-of-day summary to Te
 today's alerts, the stocks still being watched, and your Zerodha holdings. Stopping it early
 (Ctrl+C or `pkill -f strategies/price_alerts/price_alerts.py`) sends the same summary.
 
-Prices come from Yahoo Finance (utils.yahoo); messages go through utils.telegram, which
-reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from .env. Holdings come from utils.kite.
+Prices come from Yahoo Finance (utils.market_data.yahoo); messages go through utils.notifications.telegram, which
+reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from .env. Holdings come from utils.brokers.kite.
 This file is the run loop; the rules and message texts are in alerts.py, and reading the
 watchlist is in watchlist.py.
 
 Each run writes data/price_alerts/<start time>.log, and saves data for later analysis next to it in
-data/price_alerts/<start time>.db (utils.run):
+data/price_alerts/<start time>.db (utils.core.run):
     runs      start and end of the run, and how it ended
     prices    every price check
     alerts    every alert sent (also what stops an alert from repeating, read from every run's database)
@@ -55,11 +55,11 @@ from strategies.price_alerts.alerts import (
     open_levels,
 )
 from strategies.price_alerts.watchlist import WATCHLIST, load_watchlist
-from utils.kite import holding_quantity
-from utils.kite import login as kite_login
-from utils.run import query, record, start_run
-from utils.telegram import send_message
-from utils.yahoo import get_price
+from utils.brokers.kite import holding_quantity
+from utils.brokers.kite import login as kite_login
+from utils.core.run import query, record, start_run
+from utils.market_data.yahoo import get_price
+from utils.notifications.telegram import send_message
 
 STRATEGY = 'price_alerts'  # names its folder in data/
 
