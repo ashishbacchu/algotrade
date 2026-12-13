@@ -10,13 +10,13 @@ import requests
 from utils.env import load_env
 
 
-def _call(method, token, **params):
+def _call(method, token, http_timeout=10, **params):
     """Call a Telegram Bot API method and return its result.
 
     Errors are re-raised without the request URL, because the URL contains the bot token.
     """
     try:
-        response = requests.post(f'https://api.telegram.org/bot{token}/{method}', data=params, timeout=10)
+        response = requests.post(f'https://api.telegram.org/bot{token}/{method}', data=params, timeout=http_timeout)
         body = response.json()
     except (requests.RequestException, ValueError) as e:
         raise RuntimeError(f'Telegram {method} failed: {type(e).__name__}') from None
@@ -41,3 +41,29 @@ def find_chat_ids():
         for u in updates
         if 'message' in u
     }
+
+
+def read_messages(after=None, wait=30):
+    """Return new text messages from TELEGRAM_CHAT_ID as a list of (update_id, text), oldest first.
+
+    Waits up to `wait` seconds for at least one. Pass the last update_id you handled as `after` to get only
+    newer messages (this also tells Telegram to drop the older ones). Messages from other chats are ignored,
+    so nobody else can talk to a script through the bot.
+    """
+    env = load_env(['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'])
+    params = {'timeout': wait, 'allowed_updates': '["message"]'}
+    if after is not None:
+        params['offset'] = after + 1
+    updates = _call('getUpdates', env['TELEGRAM_BOT_TOKEN'], http_timeout=wait + 10, **params)
+    return [
+        (u['update_id'], u['message']['text'])
+        for u in updates
+        if 'message' in u and 'text' in u['message'] and str(u['message']['chat']['id']) == env['TELEGRAM_CHAT_ID']
+    ]
+
+
+def last_update_id():
+    """The update_id of the newest message waiting for the bot (any chat), or None; to skip old messages."""
+    token = load_env(['TELEGRAM_BOT_TOKEN'])['TELEGRAM_BOT_TOKEN']
+    updates = _call('getUpdates', token, offset=-1)
+    return updates[-1]['update_id'] if updates else None

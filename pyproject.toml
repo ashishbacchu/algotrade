@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "algotrade"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["dhanhq", "kiteconnect", "pandas", "pyotp", "requests", "yfinance"]
+dependencies = ["dhanhq", "fyers-apiv3", "kiteconnect", "pandas", "pyotp", "requests", "yfinance"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["utils"]

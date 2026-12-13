@@ -28,6 +28,7 @@ utils/                 # shared code, imported as `utils.*`
   env.py               # load_env(): reads credentials from .env
   kite.py              # Zerodha login()
   dhan.py              # Dhan login()
+  fyers.py             # Fyers login() (token saved for the day), candles() (cached in data/fyers/candles.db)
   telegram.py          # send_message(), find_chat_ids()
   yahoo.py             # get_price(): free prices when the broker API can't quote
   logs.py              # setup_logging(strategy): per-run log file, returns the run ID
@@ -67,3 +68,4 @@ This code can trade a live account with real money.
 - Kite and Dhan access tokens expire daily. Dhan reports this as `DH-901 Invalid_Authentication`; ask the user to refresh the token rather than debugging the code.
 - The Kite API app is on the free Personal plan: `ltp`, `quote`, `ohlc` and historical data raise `PermissionException: Insufficient permission`. Holdings, positions and orders work, and `holdings()` includes a live `last_price`.
 - Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` instead.
+- Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.

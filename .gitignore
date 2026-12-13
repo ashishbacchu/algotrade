@@ -17,3 +17,6 @@ logs/
 
 # Analysis data (contains holdings): utils/store.py
 data/
+
+# Fyers daily access token (utils/fyers.py)
+.fyers_token.json
