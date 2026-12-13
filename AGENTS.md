@@ -54,10 +54,10 @@ Keep the project this small:
 
 Strategies run unattended on an Oracle Cloud Always Free Ubuntu server: `ssh algotrade`, project in `~/algotrade`, clock in IST. Code reaches it through GitHub: commit and push here, then `git pull` there. Work also happens on the server, so check `git status` there and get its changes pushed before restructuring anything.
 
-`crontab -l` on the server runs these Monday to Friday, from `~/algotrade` with `.venv/bin/python`:
-- 08:45 `-m utils.brokers.fyers`: the day's Fyers login
-- 09:00 `strategies/orb_alerts/orb_alerts.py`
+`crontab -l` on the server runs this Monday to Friday, from `~/algotrade` with `.venv/bin/python`:
 - 09:10 `strategies/price_alerts/price_alerts.py`
+
+The Fyers login (08:45, `-m utils.brokers.fyers`) and `orb_alerts` (09:00) jobs were removed on 13 Dec 2026; their lines are in `~/crontab.bak.20261213-1742` on the server.
 
 Crashes before a run's log starts go to `data/cron.log`. The crontab's comments explain each job.
 
