@@ -227,5 +227,5 @@ if __name__ == "__main__":
         print(f"{datetime.now():%Y-%m-%d %H:%M} FYERS login ok")
     except Exception as exc:
         from utils.telegram import send_message
-        send_message(f"⚠️ FYERS login failed, ORB alerts will not run today: {exc}")
+        send_message(f"⚠️ FYERS login failed, scripts that use Fyers data will not run today: {exc}")
         raise

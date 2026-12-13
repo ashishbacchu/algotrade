@@ -5,13 +5,13 @@ Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kitecon
 ## Project layout
 
 ```
-utils/                     # infrastructure only, imported as `utils.*`
-  env.py                   # load_env(): credentials from .env
-  kite.py dhan.py fyers.py # one module per broker: login() and the broker's data
-  yahoo.py                 # free prices and candles when a broker can't quote
-  telegram.py              # send_message(), read_messages()
-  costs.py                 # brokerage and exchange charges
-  run.py                   # start_run(), record(), query(): each run's log and database in data/
+utils/                     # infrastructure only, imported as `utils.*`, by category:
+  env.py                   #   core: load_env(), credentials from .env
+  run.py                   #   core: start_run(), record(), query(), each run's log and database in data/
+  kite.py dhan.py fyers.py #   brokers: one module each, login() plus that broker's account and market data
+  yahoo.py                 #   market data without a broker: get_price(), candles()
+  telegram.py              #   notifications: send_message(), read_messages()
+  costs.py                 #   trading costs: intraday_order_charges()
 strategies/
   <strategy>/              # one folder per strategy idea
     <strategy>.ipynb       # practice: try the idea here first; never deployed
@@ -31,6 +31,10 @@ Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alert
 Keep the project this small:
 - Don't add top-level folders or files (docs/, logs/, scripts/, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
 - `utils/` holds infrastructure only: credentials, broker logins and their data, price sources, Telegram, trading costs, and run logs and data. A strategy's own logic (signals, indicators, levels, watchlists, message texts, summaries) goes in that strategy's folder. If a second strategy needs the same logic, ask before moving it to `utils/`.
+- Every time you edit a file in `utils/`, check before finishing:
+  - The change is infrastructure: no strategy names, rules, parameters or strategy-specific message texts (a failure message says "scripts that use Fyers", not "ORB alerts"). Strategy code goes in its folder instead.
+  - It sits in the right category from the layout above: broker code in that broker's module, other data sources with `yahoo.py`, notifications with `telegram.py`, charges in `costs.py`, logs and databases in `run.py`. A new module needs a category; ask before creating a new category.
+  - If a module or public function was added, renamed or removed, the category lists here and in `utils/__init__.py` are updated in the same change.
 - Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
 - Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
 - Every run calls `start_run('<strategy>')` first, which logs to `data/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
