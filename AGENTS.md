@@ -6,10 +6,10 @@ Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kitecon
 
 ```
 utils/                     # infrastructure only, one sub-folder per category; import as `utils.<category>.<module>`
-  core/                    #   env.py: load_env(), credentials from .env · run.py: start_run(), record(), query(), runs' logs and databases in data/
+  core/                    #   env.py: load_env(), credentials from .env · run.py: start_run(), record(), try_record(), query(), runs' logs and databases in data/
   brokers/                 #   kite.py dhan.py fyers.py: one module per broker, login() plus that broker's account and market data
   market_data/             #   yahoo.py: get_price(), candles() without a broker
-  notifications/           #   telegram.py: send_message(), read_messages()
+  notifications/           #   telegram.py: send_message(), try_send(), read_messages()
   costs/                   #   charges.py: intraday_order_charges()
 strategies/
   <strategy>/              # one folder per strategy idea
@@ -25,7 +25,7 @@ data/                      # git-ignored, mirrors strategies/
 requirements.txt           # exact versions of everything in .venv, rewritten on every commit
 ```
 
-Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`), and `contrarian_liquidity_options_strategy` (practice notebook, detection rules and tests; no main file yet, so not deployed).
+Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`; not deployed since its cron job was removed), and `contrarian_liquidity_options_strategy` (practice notebook, detection rules and tests; no main file yet, so not deployed).
 
 Keep the project this small:
 - Don't add top-level folders or files (docs/, logs/, scripts/, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
@@ -38,8 +38,9 @@ Keep the project this small:
 - Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
 - Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
 - Every run calls `start_run('<strategy>')` first, which logs to `data/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
+- An unattended strategy must keep running when Telegram or the database hiccups: send with `try_send(text)` and save with `try_record(...)`, which log the problem and return False instead of raising. `start_run()` also turns a stop request (pkill, timeout) into `KeyboardInterrupt`, so one `except KeyboardInterrupt:` handles Ctrl+C and stops alike. Don't copy these helpers into strategies.
 - A new idea starts as `strategies/<name>/` holding just `<name>.ipynb` to practise in. It becomes a deployed strategy once it has its main file `<name>.py` and a cron job on the server; nothing deploys from notebooks. Keep a notebook's own logic out of `utils/` too, and import the strategy's topic files rather than copying them.
-- Tests sit next to the code they test, as `test_*.py`: `.venv/bin/python -m pytest strategies/<strategy> -q`.
+- Tests sit next to the code they test, as `test_*.py` (`strategies/<strategy>/`, `utils/<category>/`), and run offline: fake Telegram, brokers, prices and the clock with pytest's `monkeypatch`, and point `utils.core.run.DATA` at `tmp_path`. Run all of them with `.venv/bin/python -m pytest -q` after every change to code and before every commit; a change to a strategy's rules or a `utils/` module comes with a test for it. Never keep tests or check scripts outside the project folder.
 - When moving or renaming a strategy or its files, update the paths in its docstrings and the server's crontab in the same change (see Server).
 - The project's Python is `.venv/` (`source .venv/bin/activate`), with the project installed in editable mode (`pip install -e .` from `pyproject.toml`), so `utils` and `strategies` import from any folder. Never add `sys.path` hacks. New top-level packages go in `packages` in `pyproject.toml`, then reinstall.
 - Install packages with pip into `.venv`, and add the ones the code imports to `dependencies` in `pyproject.toml`. `requirements.txt` holds the exact versions: a git pre-commit hook (`.git/hooks/pre-commit`, set up on this Mac and the server) rewrites it with `pip freeze --exclude-editable` on every commit, so never edit it by hand. After a `git pull`, run `.venv/bin/pip install -r requirements.txt` so the machine matches. On a new clone, copy that hook over first.

@@ -7,14 +7,13 @@ so a changed level counts as a new one and is watched again.
 from datetime import datetime
 
 from utils.brokers.kite import holding_quantity
+from utils.notifications.telegram import MAX_LENGTH
 
 # kind -> (alert title, name in messages, short name in the summary)
 LEVELS = {
     'target': ('🎯 TARGET HIT', 'target', 'target'),
     'stop_loss': ('🛑 STOP LOSS HIT', 'stop loss', 'SL'),
 }
-
-TELEGRAM_LIMIT = 4096  # Telegram's maximum message length
 
 
 def level_key(symbol, kind, level):
@@ -117,4 +116,4 @@ def day_summary(reason, watchlist, alerts_today, done, prices, holdings):
     parts.append('💼 Zerodha holdings:\n' + holdings)
 
     text = '\n\n'.join(parts)
-    return text if len(text) <= TELEGRAM_LIMIT else text[:TELEGRAM_LIMIT - 1] + '…'
+    return text if len(text) <= MAX_LENGTH else text[:MAX_LENGTH - 1] + '…'

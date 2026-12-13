@@ -38,7 +38,6 @@ On the server, cron starts it at 09:10 IST on weekdays (see `crontab -l` for the
 """
 
 import logging
-import signal
 import sqlite3
 import time
 from datetime import datetime
@@ -57,9 +56,9 @@ from strategies.price_alerts.alerts import (
 from strategies.price_alerts.watchlist import WATCHLIST, load_watchlist
 from utils.brokers.kite import holding_quantity
 from utils.brokers.kite import login as kite_login
-from utils.core.run import query, record, start_run
+from utils.core.run import query, start_run, try_record
 from utils.market_data.yahoo import get_price
-from utils.notifications.telegram import send_message
+from utils.notifications.telegram import send_message, try_send
 
 STRATEGY = 'price_alerts'  # names its folder in data/
 
@@ -78,31 +77,6 @@ def alerted_levels():
         return set()
 
 
-def notify(text):
-    """Send a Telegram message, returning False instead of raising if it fails."""
-    try:
-        send_message(text)
-        return True
-    except RuntimeError as e:
-        log.warning('%s, retrying next round', e)
-        return False
-
-
-def save(run_id, table, rows):
-    """Record rows for later analysis; a database problem is logged but never stops the alerts."""
-    try:
-        record(STRATEGY, run_id, table, rows)
-    except sqlite3.Error as e:
-        log.warning('Could not save to %s (%s)', table, e)
-
-
-def stop(signum, frame):
-    """Turn a stop request (SIGTERM from pkill or timeout) into the same clean exit as Ctrl+C."""
-    # timeout sends SIGTERM twice (to the script, then to its whole process group); ignore repeats while shutting down
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    raise KeyboardInterrupt
-
-
 def seconds_to_close():
     """Seconds left until MARKET_CLOSE today (negative after the close)."""
     now = datetime.now()
@@ -117,7 +91,7 @@ def holdings_section(run_id):
         log.warning('Holdings unavailable (%s)', type(e).__name__)
         return f'unavailable ({type(e).__name__})'
 
-    save(run_id, 'holdings', [
+    try_record(STRATEGY, run_id, 'holdings', [
         {
             'symbol': h['tradingsymbol'],
             'quantity': holding_quantity(h),
@@ -132,9 +106,8 @@ def holdings_section(run_id):
 
 
 def main():
-    run_id = start_run(STRATEGY)
-    signal.signal(signal.SIGTERM, stop)
-    save(run_id, 'runs', {'event': 'started'})
+    run_id = start_run(STRATEGY)  # also turns a stop request (pkill, timeout) into Ctrl+C
+    try_record(STRATEGY, run_id, 'runs', {'event': 'started'})
 
     # Fails fast if Telegram isn't set up; the error is in this run's log file
     send_message('✅ Price alerts started')
@@ -158,7 +131,7 @@ def main():
                 except (OSError, ValueError) as e:
                     warning = f'⚠️ Watchlist not updated, still using the previous {len(watchlist)} stocks. {WATCHLIST.name}: {e}'
                     log.warning(warning)
-                    notify(warning)
+                    try_send(warning)
 
             for stock in [s for s in watchlist if open_levels(s, done)]:
                 try:
@@ -167,16 +140,16 @@ def main():
                     log.warning('%s: price fetch failed (%s), retrying next round', stock['symbol'], type(e).__name__)
                     continue  # one failed fetch shouldn't stop the watch
                 prices[stock['symbol']] = price
-                save(run_id, 'prices', {'symbol': stock['symbol'], 'price': price})
+                try_record(STRATEGY, run_id, 'prices', {'symbol': stock['symbol'], 'price': price})
 
                 hits = [(kind, level) for kind, level in open_levels(stock, done) if is_hit(kind, level, price)]
                 log.info('%s (%s) %s', stock['symbol'], stock['term'], f'{price:,.2f}' + ''.join(f'  -> {LEVELS[k][1]} {lvl} hit' for k, lvl in hits))
                 for kind, level in hits:
-                    if not notify(alert_message(stock, kind, price, done)):
+                    if not try_send(alert_message(stock, kind, price, done)):
                         continue  # sending failed: the level stays open and alerts next round
                     done.add(level_key(stock['symbol'], kind, level))
                     alerts_today.append(alert_line(stock, kind, level, price))
-                    save(run_id, 'alerts', {'kind': kind, 'level': level, 'price': price, **stock})
+                    try_record(STRATEGY, run_id, 'alerts', {'kind': kind, 'level': level, 'price': price, **stock})
 
             time.sleep(max(0, min(CHECK_EVERY, seconds_to_close())))
     except KeyboardInterrupt:
@@ -185,8 +158,8 @@ def main():
     watching = [s['symbol'] for s in watchlist if open_levels(s, done)]
     log.info('%s. Still watching: %s', reason.capitalize(), ', '.join(watching) or 'none')
     summary = day_summary(reason, watchlist, alerts_today, done, prices, holdings_section(run_id))
-    notify(summary)
-    save(run_id, 'runs', {'event': reason, 'alerts': len(alerts_today)})
+    try_send(summary)
+    try_record(STRATEGY, run_id, 'runs', {'event': reason, 'alerts': len(alerts_today)})
     log.info('Summary sent, exiting.\n%s', summary)
 
 

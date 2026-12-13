@@ -5,9 +5,15 @@ Needs these keys in the project's .env:
     TELEGRAM_CHAT_ID     from find_chat_ids(), after you message the bot once
 """
 
+import logging
+
 import requests
 
 from utils.core.env import load_env
+
+MAX_LENGTH = 4096  # Telegram's limit for one message
+
+log = logging.getLogger(__name__)
 
 
 def _call(method, token, http_timeout=10, **params):
@@ -30,6 +36,17 @@ def send_message(text):
     """Send a text message to TELEGRAM_CHAT_ID."""
     env = load_env(['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'])
     _call('sendMessage', env['TELEGRAM_BOT_TOKEN'], chat_id=env['TELEGRAM_CHAT_ID'], text=text)
+
+
+def try_send(text):
+    """Send like send_message(), for scripts that must keep running: text past Telegram's limit is cut, and a
+    failure is logged and returns False instead of raising, so the caller can try again later."""
+    try:
+        send_message(text[:MAX_LENGTH])
+        return True
+    except RuntimeError as e:
+        log.warning('%s; message not sent', e)
+        return False
 
 
 def find_chat_ids():

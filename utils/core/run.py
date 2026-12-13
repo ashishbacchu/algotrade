@@ -9,6 +9,7 @@ kept, because strategies read their earlier runs (for example, so an alert is ne
 
     run_id = start_run('price_alerts')   # first thing in main(): logging goes to the run's .log from here on
     record('price_alerts', run_id, 'alerts', {'symbol': 'TCS', 'price': 3500.0})
+    try_record('price_alerts', run_id, 'prices', rows)   # the same, but a database problem never stops the script
     query('price_alerts', 'SELECT symbol, price FROM alerts')   # every run's database, oldest first
 
 A strategy's other scripts keep their runs in a sub-folder: start_run('orb_alerts/backtest') writes to
@@ -20,6 +21,7 @@ data/orb_alerts/backtest/. Read the data with pandas:
 """
 
 import logging
+import signal
 import sqlite3
 import sys
 import time
@@ -29,6 +31,8 @@ from utils.core.env import ROOT
 
 DATA = ROOT / 'data'
 KEEP_LOG_DAYS = 90  # older log files of the same strategy are deleted at the start of each run
+
+log = logging.getLogger(__name__)
 
 
 def _check_name(name):
@@ -48,6 +52,8 @@ def start_run(strategy, keep_days=KEEP_LOG_DAYS):
 
     Lines go to the run's log file, and to the terminal too when run by hand. Under cron only crashes
     from before this call reach the cron output (data/cron.log); later crashes are written to the run's log.
+    A stop request (SIGTERM from pkill or timeout) becomes a KeyboardInterrupt, so a script that handles
+    Ctrl+C (for example, to send an end-of-day summary) handles both. Call it from the main thread.
     """
     path = folder(strategy)
     path.mkdir(parents=True, exist_ok=True)
@@ -69,7 +75,15 @@ def start_run(strategy, keep_days=KEEP_LOG_DAYS):
         force=True,
     )
     sys.excepthook = lambda *exc: logging.critical('Crashed', exc_info=exc)
+    signal.signal(signal.SIGTERM, _stop)
     return run_id
+
+
+def _stop(signum, frame):
+    """Turn a stop request into the same clean exit as Ctrl+C."""
+    # timeout sends SIGTERM twice (to the script, then to its whole process group); ignore repeats while shutting down
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise KeyboardInterrupt
 
 
 def record(strategy, run_id, table, rows):
@@ -99,6 +113,16 @@ def record(strategy, run_id, table, rows):
             [[row.get(c) for c in columns] for row in rows],
         )
     db.close()
+
+
+def try_record(strategy, run_id, table, rows):
+    """record() for scripts that must keep running: a database problem is logged and returns False instead of raising."""
+    try:
+        record(strategy, run_id, table, rows)
+        return True
+    except sqlite3.Error as e:
+        log.warning('Could not save to %s (%s)', table, e)
+        return False
 
 
 def query(strategy, sql, params=()):

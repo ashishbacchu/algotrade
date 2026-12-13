@@ -28,8 +28,6 @@ On the server, cron starts it at 09:00 IST on weekdays (see `crontab -l`).
 
 import csv
 import logging
-import signal
-import sqlite3
 import time
 from datetime import date, datetime, timedelta
 from datetime import time as clock
@@ -46,8 +44,8 @@ from strategies.orb_alerts.rules import (
     summary,
 )
 from utils.brokers import fyers
-from utils.core.run import query, record, start_run
-from utils.notifications.telegram import send_message
+from utils.core.run import query, start_run, try_record
+from utils.notifications.telegram import send_message, try_send
 
 STRATEGY = 'orb_alerts'  # names its folder in data/
 DELAY = 15  # seconds after a candle closes before fetching it, so Fyers has finished it
@@ -55,33 +53,8 @@ FIRST_ROUND = clock(9, 30)  # the opening range is complete
 LAST_ROUND = clock(15, 15)  # the 15:10 time exits are known
 HISTORY_DAYS = 45  # calendar days of candles before today, for relative volume and ATR
 NO_DATA_BY = clock(9, 45)  # no Nifty candles by then: a holiday, stop
-TELEGRAM_LIMIT = 4096
 
 log = logging.getLogger(STRATEGY)
-
-
-def notify(text):
-    """Send a Telegram message, returning False instead of raising if it fails."""
-    try:
-        send_message(text[:TELEGRAM_LIMIT])
-        return True
-    except RuntimeError as e:
-        log.warning('%s, retrying next round', e)
-        return False
-
-
-def save(run_id, table, rows):
-    """Record rows for later analysis; a database problem is logged but never stops the alerts."""
-    try:
-        record(STRATEGY, run_id, table, rows)
-    except sqlite3.Error as e:
-        log.warning('Could not save to %s (%s)', table, e)
-
-
-def stop(signum, frame):
-    """Turn a stop request (SIGTERM from pkill or timeout) into the same clean exit as Ctrl+C."""
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    raise KeyboardInterrupt
 
 
 def next_round(now):
@@ -126,9 +99,8 @@ def run_round(symbols, watch, start, now):
 
 
 def main():
-    run_id = start_run(STRATEGY)
-    signal.signal(signal.SIGTERM, stop)
-    save(run_id, 'runs', {'event': 'started'})
+    run_id = start_run(STRATEGY)  # also turns a stop request (pkill, timeout) into Ctrl+C
+    try_record(STRATEGY, run_id, 'runs', {'event': 'started'})
     today = date.today()
     start = today - timedelta(days=HISTORY_DAYS)
     with open(UNIVERSE, newline='') as f:
@@ -181,10 +153,10 @@ def main():
                 for kind, text in events(t):
                     if (t['symbol'], kind) in sent:
                         continue
-                    if not notify(text):
+                    if not try_send(text):
                         break  # keep the trade's alerts in order: retry from this one next round
                     sent.add((t['symbol'], kind))
-                    save(run_id, 'alerts', {'day': t['day'], 'symbol': t['symbol'], 'kind': kind, 'text': text})
+                    try_record(STRATEGY, run_id, 'alerts', {'day': t['day'], 'symbol': t['symbol'], 'kind': kind, 'text': text})
                     log.info(text)
             log.info('Round %s: %d trades (%d open), %d skipped by limits, %.0fs', f'{now:%H:%M}', len(trades),
                      sum(t['net'] is None for t in trades), len(skipped), time.time() - started)
@@ -192,8 +164,8 @@ def main():
         reason = 'stopped early'
 
     text = summary(trades, skipped, reason)
-    notify(text)
-    save(run_id, 'trades', [
+    try_send(text)
+    try_record(STRATEGY, run_id, 'trades', [
         {'day': t['day'], 'symbol': t['symbol'], 'entry_time': t['entry_time'].isoformat(sep=' '),
          'exit_time': t['exit_time'].isoformat(sep=' ') if t['exit_time'] is not None else None,
          'entry': round(t['entry'], 2), 'stop': round(t['stop'], 2), 'target': round(t['target'], 2), 'qty': t['qty'],
@@ -201,7 +173,7 @@ def main():
          'net': round(t['net'], 2) if t['net'] is not None else None}
         for t in trades
     ])
-    save(run_id, 'runs', {'event': reason, 'trades': len(trades)})
+    try_record(STRATEGY, run_id, 'runs', {'event': reason, 'trades': len(trades)})
     log.info('Summary sent, exiting.\n%s', text)
 
 

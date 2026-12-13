@@ -15,7 +15,6 @@ Each run writes data/orb_alerts/backtest/<start time>.log, and its trades to <st
 import argparse
 import csv
 import logging
-import math
 from datetime import date, timedelta
 
 import pandas as pd
@@ -24,25 +23,21 @@ from strategies.orb_alerts.indicators import atr, vwap
 from strategies.orb_alerts.rules import (
     ATR_BARS,
     CAPITAL,
-    DAILY_LOSS_LIMIT,
     LAST_ENTRY,
     MARKET_OPEN,
-    MAX_POSITION,
-    MAX_TRADES_PER_DAY,
     OPENING_BARS,
     RELVOL_DAYS,
     RELVOL_MIN,
     RELVOL_MIN_HISTORY,
     RISK_PER_TRADE,
     SLIPPAGE,
-    TARGET_R,
-    TIME_EXIT,
     UNIVERSE,
+    apply_daily_limits,
+    follow,
 )
 from utils.brokers import fyers
-from utils.market_data import yahoo
-from utils.costs.charges import intraday_order_charges
 from utils.core.run import record, start_run
+from utils.market_data import yahoo
 
 STRATEGY = 'orb_alerts/backtest'  # its runs go in data/orb_alerts/backtest/
 
@@ -99,70 +94,20 @@ def simulate_symbol(symbol, df, nifty_ok):
 
 
 def _manage(symbol, g, i, range_high, range_low, relvol):
-    """Enter at the open after signal candle i and follow the exit rules; return the trade, or None if skipped."""
-    entry_bar = g.iloc[i + 1]
-    entry = entry_bar['open'] * (1 + SLIPPAGE)
-    stop = max(range_low, entry - g['atr'].iloc[i])
-    if math.isnan(stop) or stop >= entry:
+    """The rules' trade from signal candle i (rules.follow, to the end of the day) as a row of results, or None."""
+    t = follow(symbol, g, i, range_high, range_low, relvol)
+    if t is None:
         return None
-    risk = entry - stop
-    qty = int(min(CAPITAL * RISK_PER_TRADE / risk, CAPITAL * MAX_POSITION / entry))
-    if qty < 1:
-        return None
-    target = entry + TARGET_R * risk
-
-    fills, remaining, current_stop, half_taken, exit_next = [], qty, stop, False, None
-    for j in range(i + 1, len(g)):
-        b = g.iloc[j]
-        if exit_next or b['time'].time() >= TIME_EXIT:
-            fills.append((remaining, b['open'] * (1 - SLIPPAGE), b['time'], exit_next or 'time exit'))
-            remaining = 0
-            break
-        if b['low'] <= current_stop:
-            reason = 'breakeven stop' if half_taken else 'stop'
-            fills.append((remaining, min(b['open'], current_stop) * (1 - SLIPPAGE), b['time'], reason))
-            remaining = 0
-            break
-        if not half_taken and b['high'] >= target:
-            half = remaining // 2
-            if half:
-                fills.append((half, max(b['open'], target) * (1 - SLIPPAGE), b['time'], 'target'))
-                remaining -= half
-            half_taken, current_stop = True, max(current_stop, entry)
-        if b['close'] < b['vwap']:
-            exit_next = 'below VWAP'
-        elif b['close'] < range_high:
-            exit_next = 'back in range'
-    if remaining:  # data ended before the time exit
-        last = g.iloc[-1]
-        fills.append((remaining, last['close'] * (1 - SLIPPAGE), last['time'], 'end of data'))
-
-    bought = qty * entry
-    sold = sum(q * px for q, px, _, _ in fills)
-    charges = intraday_order_charges(bought, 'BUY') + sum(intraday_order_charges(q * px, 'SELL') for q, px, _, _ in fills)
-    net = sold - bought - charges
+    bought = t['qty'] * t['entry']
+    sold = sum(q * px for q, px, _, _ in t['fills'])
     return {
-        'symbol': symbol, 'day': entry_bar['time'].date().isoformat(),
-        'entry_time': entry_bar['time'], 'exit_time': fills[-1][2],
-        'entry': round(entry, 2), 'stop': round(stop, 2), 'target': round(target, 2), 'qty': qty,
-        'relvol': round(relvol, 2), 'exit_reason': ('target, then ' if len(fills) > 1 else '') + fills[-1][3],
-        'gross': round(sold - bought, 2), 'charges': round(charges, 2), 'net': round(net, 2),
-        'r': round(net / (qty * risk), 3),
+        'symbol': symbol, 'day': t['day'],
+        'entry_time': t['entry_time'], 'exit_time': t['exit_time'],
+        'entry': round(t['entry'], 2), 'stop': round(t['stop'], 2), 'target': round(t['target'], 2), 'qty': t['qty'],
+        'relvol': round(relvol, 2), 'exit_reason': ('target, then ' if len(t['fills']) > 1 else '') + t['fills'][-1][3],
+        'gross': round(sold - bought, 2), 'charges': round(t['charges'], 2), 'net': round(t['net'], 2),
+        'r': round(t['net'] / (t['qty'] * (t['entry'] - t['stop'])), 3),
     }
-
-
-def apply_daily_limits(candidates):
-    """Take trades in time order, respecting the per-day trade count and loss limit."""
-    taken = []
-    for t in sorted(candidates, key=lambda t: t['entry_time']):
-        today = [a for a in taken if a['day'] == t['day']]
-        if len(today) >= MAX_TRADES_PER_DAY:
-            continue
-        closed_pnl = sum(a['net'] for a in today if a['exit_time'] <= t['entry_time'])
-        if closed_pnl <= -DAILY_LOSS_LIMIT * CAPITAL:
-            continue
-        taken.append(t)
-    return taken
 
 
 def summary(trades, label):

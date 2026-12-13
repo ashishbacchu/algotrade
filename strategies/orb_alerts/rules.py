@@ -52,11 +52,12 @@ def fyers_symbol(symbol):
     return 'NSE:NIFTY50-INDEX' if symbol == 'NIFTY' else f'NSE:{symbol}-EQ'
 
 
-def follow(symbol, g, i, range_high, range_low, relvol, now):
-    """The paper trade from signal candle i in today's candles g, as far as the candles go.
+def follow(symbol, g, i, range_high, range_low, relvol, now=None):
+    """The paper trade from signal candle i in one day's candles g: entry, stop, target, quantity and fills.
 
-    Same rules and fills as backtest._manage, except that it stops at the last completed candle
-    (the trade stays open) instead of closing at the end of the data. Returns None if the trade is skipped.
+    Live (now given) it stops at the candle still forming at `now`, and the trade stays open (net None).
+    In the backtest (now None) it runs to the end of the day, closing anything left at the last close.
+    Returns None if the rules skip the trade.
     """
     if i + 1 >= len(g):
         return None  # the entry candle hasn't started yet; next round
@@ -84,7 +85,7 @@ def follow(symbol, g, i, range_high, range_low, relvol, now):
             trade['fills'].append((remaining, b['open'] * (1 - SLIPPAGE), b['time'], exit_next or 'time exit'))
             remaining = 0
             break
-        if b['time'] + CANDLE > now:
+        if now is not None and b['time'] + CANDLE > now:
             break  # still forming: its open is known, the rest isn't
         if b['low'] <= current_stop:
             reason = 'breakeven stop' if half_taken else 'stop'
@@ -101,6 +102,11 @@ def follow(symbol, g, i, range_high, range_low, relvol, now):
             exit_next = 'below VWAP'
         elif b['close'] < range_high:
             exit_next = 'back in range'
+
+    if remaining and now is None:  # the day's candles ended before the time exit
+        last = g.iloc[-1]
+        trade['fills'].append((remaining, last['close'] * (1 - SLIPPAGE), last['time'], 'end of data'))
+        remaining = 0
 
     if not remaining:
         bought = qty * entry
@@ -158,12 +164,13 @@ def day_trades(symbol, df, nifty_ok, now):
 
 
 def apply_daily_limits(candidates):
-    """Take trades in entry order, respecting the per-day trade count and loss limit (as in the backtest)."""
+    """Take trades in entry order, respecting each day's trade count and loss limit. Used live and in the backtest."""
     taken = []
     for t in sorted(candidates, key=lambda t: t['entry_time']):
-        if len(taken) >= MAX_TRADES_PER_DAY:
+        today = [a for a in taken if a['day'] == t['day']]
+        if len(today) >= MAX_TRADES_PER_DAY:
             continue
-        closed_pnl = sum(a['net'] for a in taken if a['net'] is not None and a['exit_time'] <= t['entry_time'])
+        closed_pnl = sum(a['net'] for a in today if a['net'] is not None and a['exit_time'] <= t['entry_time'])
         if closed_pnl <= -DAILY_LOSS_LIMIT * CAPITAL:
             continue
         taken.append(t)
