@@ -38,7 +38,7 @@ def login():
 
 ## Notebooks and strategies
 
-Practice notebooks go in `strategies/notebooks/`; a strategy gets its own folder, `strategies/<name>/`, with its main file `<name>.py` (see `AGENTS.md`). Both stay thin on broker code. The setup is just:
+Each strategy idea gets its own folder, `strategies/<name>/`, with a practice notebook `<name>.ipynb` and, once it's built, its main file `<name>.py` (see `AGENTS.md`). Both stay thin on broker code. The setup is just:
 
 ```python
 from utils.kite import login
@@ -52,4 +52,4 @@ Wrong: `sys.path.insert(...)`, finding the project root, or reading `.env` in th
 
 - **Empty API results.** `pd.DataFrame([])` has no columns, so `df['quantity']` raises `KeyError: 'quantity'`. Check `df.empty` before selecting columns. This happens for `kite.positions()['net']` on a day with no trades, and for `kite.holdings()` on an empty account.
 - **Tokens expire daily.** Kite access tokens and Dhan access tokens both expire. Kite's `request_token` lasts only minutes. Dhan reports an expired token as `DH-901 Invalid_Authentication`.
-- **Read-only by default.** Sample notebooks and strategies fetch data only. Placing, modifying or cancelling orders follows the safety rules in `AGENTS.md`.
+- **Read-only by default.** Practice notebooks and strategies fetch data only. Placing, modifying or cancelling orders follows the safety rules in `AGENTS.md`.

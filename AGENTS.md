@@ -13,8 +13,8 @@ utils/                     # infrastructure only, imported as `utils.*`
   costs.py                 # brokerage and exchange charges
   run.py                   # start_run(), record(), query(): each run's log and database in data/
 strategies/
-  notebooks/               # practice: try ideas here before building a strategy; never deployed
-  <strategy>/              # one folder per strategy, ready to deploy
+  <strategy>/              # one folder per strategy idea
+    <strategy>.ipynb       # practice: try the idea here first; never deployed
     <strategy>.py          # main file: settings and main(), the run loop. Start reading and debugging here
     <topic>.py             # the strategy's own functions (rules, signals, messages), used by the main file
     *.csv                  # its inputs (watchlist, universe)
@@ -25,7 +25,7 @@ data/                      # git-ignored, mirrors strategies/
 .env.example               # the same key names without values, committed
 ```
 
-Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`), and `contrarian_liquidity_options_strategy` (detection rules and tests, no main file yet, so not deployed).
+Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`), and `contrarian_liquidity_options_strategy` (practice notebook, detection rules and tests; no main file yet, so not deployed).
 
 Keep the project this small:
 - Don't add top-level folders or files (docs/, logs/, scripts/, requirements.txt, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
@@ -33,7 +33,7 @@ Keep the project this small:
 - Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
 - Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
 - Every run calls `start_run('<strategy>')` first, which logs to `data/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
-- Notebooks in `strategies/notebooks/` are for practice. When an idea is ready, build it as `strategies/<name>/`; nothing deploys from notebooks.
+- A new idea starts as `strategies/<name>/` holding just `<name>.ipynb` to practise in. It becomes a deployed strategy once it has its main file `<name>.py` and a cron job on the server; nothing deploys from notebooks. Keep a notebook's own logic out of `utils/` too, and import the strategy's topic files rather than copying them.
 - Tests sit next to the code they test, as `test_*.py`: `.venv/bin/python -m pytest strategies/<strategy> -q`.
 - When moving or renaming a strategy or its files, update the paths in its docstrings and the server's crontab in the same change (see Server).
 - The project's Python is `.venv/` (`source .venv/bin/activate`), with the project installed in editable mode (`pip install -e .` from `pyproject.toml`), so `utils` and `strategies` import from any folder. Never add `sys.path` hacks. New top-level packages go in `packages` in `pyproject.toml`, then reinstall.
