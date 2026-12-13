@@ -1,4 +1,4 @@
-# Credentials: never commit
+# Credentials: never commit. .env.example (committed) lists the same keys with no values.
 .env
 .env.*
 !.env.example
@@ -12,11 +12,5 @@ __pycache__/
 # macOS
 .DS_Store
 
-# Script logs (cron)
-logs/
-
-# Analysis data (contains holdings): utils/store.py
+# Run logs and databases (prices, alerts, holdings) and broker tokens, mirroring strategies/: utils/run.py
 data/
-
-# Fyers daily access token (utils/fyers.py)
-.fyers_token.json

@@ -1,13 +1,14 @@
 """The strategy document's worked example (section 19), run through detection.py.
 
 Every expected number below is printed in the document; if a rule is coded differently from the document,
-one of these fails. Run: .venv/bin/python -m pytest strategies/Contrarian_Liquidity_Options -q
+one of these fails. Run: .venv/bin/python -m pytest strategies/contrarian_liquidity_options_strategy -q
 """
 
 from datetime import date, datetime, timedelta
 
-import detection as d
 import pytest
+
+from strategies.contrarian_liquidity_options_strategy import detection as d
 
 DAY = date(2026, 9, 28)
 

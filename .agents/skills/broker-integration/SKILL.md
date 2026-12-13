@@ -5,13 +5,13 @@ description: Use when adding a new broker (Upstox, Angel One, Fyers, etc.) to th
 
 # Broker integration in algotrade
 
-Every broker gets one module in `utils/` that returns a logged-in client. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
+Every broker gets one module in `utils/` that returns a logged-in client, plus the broker's data (for example `utils/fyers.py`: `login()` and `candles()`). That module is infrastructure only: anything about one strategy's logic belongs in that strategy's folder. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
 
 ## Adding a broker
 
 1. Read the broker's skill in `.agents/skills/` if one exists (`dhanhq`, `kite`, `ibkr`), plus its SDK docs.
 2. Install the SDK into `.venv` and add it to `dependencies` in `pyproject.toml`.
-3. Add the broker's credentials to `.env` as empty, prefixed keys (`UPSTOX_API_KEY=`). Ask the user to fill them in; never write real secrets from chat into files.
+3. Add the broker's credentials to `.env` as empty, prefixed keys (`UPSTOX_API_KEY=`), and the same key names, still empty, to `.env.example` under a comment naming the broker. Ask the user to fill in `.env`; never write real secrets from chat into files, and never put a value in `.env.example`.
 4. Create `utils/<broker>.py`, following `utils/kite.py`:
 
 ```python
@@ -38,7 +38,7 @@ def login():
 
 ## Notebooks and strategies
 
-Keep them thin. The setup cell is just:
+Practice notebooks go in `strategies/notebooks/`; a strategy gets its own folder, `strategies/<name>/`, with its main file `<name>.py` (see `AGENTS.md`). Both stay thin on broker code. The setup is just:
 
 ```python
 from utils.kite import login
@@ -46,7 +46,7 @@ from utils.kite import login
 kite = login()
 ```
 
-Wrong: `sys.path.insert(...)`, finding the project root, or reading `.env` in the notebook. The editable install (`pip install -e .`) already makes `utils` importable, and Jupyter runs from the notebook's own folder, so relative paths like `Path('.env')` break.
+Wrong: `sys.path.insert(...)`, finding the project root, or reading `.env` in the notebook. The editable install (`pip install -e .`) already makes `utils` and `strategies` importable, and Jupyter runs from the notebook's own folder, so relative paths like `Path('.env')` break.
 
 ## Pitfalls
 

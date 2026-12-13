@@ -3,7 +3,7 @@
     from utils.fyers import candles, login
     df = candles('NSE:SBIN-EQ', '5', date(2026, 1, 1), date.today())
 
-The day's access token is saved to .fyers_token.json (git-ignored), so scripts log in once a day.
+The day's access token is saved to data/fyers/token.json (git-ignored), so scripts log in once a day.
 Run `.venv/bin/python -m utils.fyers` to log in now (cron does this at 08:45); a failure goes to Telegram.
 """
 
@@ -26,9 +26,9 @@ REQUIRED_KEYS = [
     "FYERS_ID", "FYERS_PIN", "FYERS_TOTP_SECRET", "FYERS_CLIENT_ID",
     "FYERS_SECRET_KEY", "FYERS_REDIRECT_URI",
 ]
-TOKEN_FILE = ROOT / ".fyers_token.json"
-SDK_LOGS = ROOT / "logs" / "fyers"  # the SDK's own fyersApi.log and fyersRequests.log
-CACHE = ROOT / "data" / "fyers" / "candles.db"
+FOLDER = ROOT / "data" / "fyers"  # git-ignored: today's token, the candle cache and the SDK's own logs
+TOKEN_FILE = FOLDER / "token.json"
+CACHE = FOLDER / "candles.db"
 MAX_DAYS = 90  # days per history request (Fyers allows 100 for intraday resolutions)
 MIN_GAP = 1.25  # seconds between history requests: the Standard plan allows 50 per minute
 
@@ -60,8 +60,8 @@ def _required(data, key, step):
 
 
 def _client_for(client_id, token):
-    SDK_LOGS.mkdir(parents=True, exist_ok=True)
-    return fyersModel.FyersModel(client_id=client_id, is_async=False, token=token, log_path=str(SDK_LOGS) + "/")
+    FOLDER.mkdir(parents=True, exist_ok=True)  # the SDK writes fyersApi.log and fyersRequests.log here
+    return fyersModel.FyersModel(client_id=client_id, is_async=False, token=token, log_path=str(FOLDER) + "/")
 
 
 def login(fresh=False):
@@ -79,6 +79,7 @@ def login(fresh=False):
             _client = _client_for(client_id, saved["token"])
             return _client
     token = _new_token()
+    FOLDER.mkdir(parents=True, exist_ok=True)
     TOKEN_FILE.touch(mode=0o600)
     os.chmod(TOKEN_FILE, 0o600)
     TOKEN_FILE.write_text(json.dumps({"date": date.today().isoformat(), "client_id": client_id, "token": token}))

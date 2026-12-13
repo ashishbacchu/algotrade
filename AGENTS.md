@@ -1,58 +1,72 @@
 # algotrade
 
-Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Dhan (`dhanhq` SDK) and Zerodha (`kiteconnect` SDK).
-
-## DhanHQ skill
-
-Before writing or running any code that touches Dhan (orders, portfolio, market data, option chains, margin, live feeds, backtests), read `.agents/skills/dhanhq/SKILL.md`. It covers SDK setup, exchange segments, product types, lot sizes and safety rules.
-
-Load the deeper files only when the task needs them:
-- `.agents/skills/dhanhq/references/` — detailed docs (orders, market data, live feed, backtesting, error codes, etc.)
-- `.agents/skills/dhanhq/scripts/` — helpers: security resolver, order validator, trade logger
-- `.agents/skills/dhanhq/examples/` — runnable reference scripts
-
-## Other skills
-
-- `.agents/skills/kite/` — Zerodha's official skill for the `kite` CLI (the CLI is not installed yet).
-- `.agents/skills/broker-integration/` — how to add a broker module to `utils/` and write notebooks against it.
-- `.agents/skills/ibkr/` — Interactive Brokers through IB Gateway and `ib_async`: IBKR India (NSE/BSE) and global (US) accounts, contracts, market data, orders, running the Gateway on the server.
-
-## MCP servers
-
-- `kite` (Zerodha's hosted server, `https://mcp.kite.trade/mcp`) is configured in `.vscode/mcp.json`. Log in with its `login` tool, which returns a Kite link for the user to open. It includes order tools (`place_order`, `modify_order`, `cancel_order`, GTT tools) that act on the live account, so the safety rules below apply to them.
+Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kiteconnect`), Dhan (`dhanhq`) and Fyers (`fyers-apiv3`).
 
 ## Project layout
 
 ```
-utils/                 # shared code, imported as `utils.*`
-  env.py               # load_env(): reads credentials from .env
-  kite.py              # Zerodha login()
-  dhan.py              # Dhan login()
-  fyers.py             # Fyers login() (token saved for the day), candles() (cached in data/fyers/candles.db)
-  telegram.py          # send_message(), find_chat_ids()
-  yahoo.py             # get_price(): free prices when the broker API can't quote
-  logs.py              # setup_logging(strategy): per-run log file, returns the run ID
-  store.py             # record(strategy, table, rows): data for analysis, one SQLite file per strategy
-  <broker>.py          # one module per broker
-strategies/            # strategy code
-  notebooks/           # notebooks
-logs/<strategy>/       # one log per run, <start time>.log; kept 90 days (git-ignored)
-data/<strategy>/       # <strategy>.db: all runs' data (prices, alerts, holdings, later orders); git-ignored
-docs/
-  oracle-cloud.md      # running this project on an Oracle Cloud Always Free server
+utils/                     # infrastructure only, imported as `utils.*`
+  env.py                   # load_env(): credentials from .env
+  kite.py dhan.py fyers.py # one module per broker: login() and the broker's data
+  yahoo.py                 # free prices and candles when a broker can't quote
+  telegram.py              # send_message(), read_messages()
+  costs.py                 # brokerage and exchange charges
+  run.py                   # start_run(), record(), query(): each run's log and database in data/
+strategies/
+  notebooks/               # practice: try ideas here before building a strategy; never deployed
+  <strategy>/              # one folder per strategy, ready to deploy
+    <strategy>.py          # main file: settings and main(), the run loop. Start reading and debugging here
+    <topic>.py             # the strategy's own functions (rules, signals, messages), used by the main file
+    *.csv                  # its inputs (watchlist, universe)
+    test_*.py              # its tests, if any
+data/                      # git-ignored, mirrors strategies/
+  <strategy>/              # <start time>.log and <start time>.db for every run
+.env                       # credentials, git-ignored
+.env.example               # the same key names without values, committed
 ```
 
-- Put reusable code (login, data loading, indicators, helpers) in `utils/`, not in notebooks or strategy files. Notebooks and strategies should only import and call it.
-- The project is installed in editable mode (`pip install -e .` from `pyproject.toml`), so `from utils.kite import login` works from any folder. Never add `sys.path` hacks.
-- New top-level packages must be added to `packages` in `pyproject.toml`, then reinstall.
-- Each broker's or service's credentials go in `.env` with a prefix (`KITE_`, `DHAN_`, `TELEGRAM_`, ...).
-- If code is likely to be reused, put it in `utils/` from the start and say so, rather than waiting to be asked.
-- Strategies that run unattended call `setup_logging('<strategy>')` first, and save anything worth analysing later (prices, signals, alerts, orders) with `utils.store.record(strategy, ...)`, tagged with the run ID.
+Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`), and `contrarian_liquidity_options_strategy` (detection rules and tests, no main file yet, so not deployed).
 
-## Environment
+Keep the project this small:
+- Don't add top-level folders or files (docs/, logs/, scripts/, requirements.txt, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
+- `utils/` holds infrastructure only: credentials, broker logins and their data, price sources, Telegram, trading costs, and run logs and data. A strategy's own logic (signals, indicators, levels, watchlists, message texts, summaries) goes in that strategy's folder. If a second strategy needs the same logic, ask before moving it to `utils/`.
+- Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
+- Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
+- Every run calls `start_run('<strategy>')` first, which logs to `data/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
+- Notebooks in `strategies/notebooks/` are for practice. When an idea is ready, build it as `strategies/<name>/`; nothing deploys from notebooks.
+- Tests sit next to the code they test, as `test_*.py`: `.venv/bin/python -m pytest strategies/<strategy> -q`.
+- When moving or renaming a strategy or its files, update the paths in its docstrings and the server's crontab in the same change (see Server).
+- The project's Python is `.venv/` (`source .venv/bin/activate`), with the project installed in editable mode (`pip install -e .` from `pyproject.toml`), so `utils` and `strategies` import from any folder. Never add `sys.path` hacks. New top-level packages go in `packages` in `pyproject.toml`, then reinstall.
 
-- Python virtualenv: `.venv/` (activate with `source .venv/bin/activate`)
-- Credentials: all broker keys live in the git-ignored `.env` (`KITE_*`, `DHAN_*`). VS Code loads it into terminals (`python.terminal.useEnvFile`), so the `dhanhq` skill's helpers also find `DHAN_CLIENT_ID` / `DHAN_ACCESS_TOKEN`. Never hardcode, print or commit them, and don't create a `config.json`.
+## Credentials
+
+- Every key lives in `.env`, with a prefix per broker or service (`KITE_`, `DHAN_`, `FYERS_`, `TELEGRAM_`). `.env` is git-ignored: never commit, print or hardcode its values, and don't create a `config.json`.
+- Whenever you add a key to `.env`, add the same key name with no value to `.env.example` in the same change, under the matching comment. `.env.example` is committed and never holds a value.
+- VS Code loads `.env` into terminals (`python.terminal.useEnvFile`), so the `dhanhq` skill's helpers also find `DHAN_CLIENT_ID` / `DHAN_ACCESS_TOKEN`.
+
+## Server
+
+Strategies run unattended on an Oracle Cloud Always Free Ubuntu server: `ssh algotrade`, project in `~/algotrade`, clock in IST. Code reaches it through GitHub: commit and push here, then `git pull` there. Work also happens on the server, so check `git status` there and get its changes pushed before restructuring anything.
+
+`crontab -l` on the server runs these Monday to Friday, from `~/algotrade` with `.venv/bin/python`:
+- 08:45 `-m utils.fyers`: the day's Fyers login
+- 09:00 `strategies/orb_alerts/orb_alerts.py`
+- 09:10 `strategies/price_alerts/price_alerts.py`
+
+Crashes before a run's log starts go to `data/cron.log`. The crontab's comments explain each job.
+
+## Skills
+
+Skills live in `.agents/skills/`; `.claude/skills/` holds symlinks to them so Claude Code finds them (add one for a new skill).
+
+- `dhanhq`: read `.agents/skills/dhanhq/SKILL.md` before writing or running any code that touches Dhan (orders, portfolio, market data, option chains, margin, live feeds, backtests). It covers SDK setup, exchange segments, product types, lot sizes and safety rules. Load its deeper files only when the task needs them: `references/` (detailed docs), `scripts/` (security resolver, order validator, trade logger), `examples/` (runnable reference scripts).
+- `kite`: Zerodha's skill for the `kite` CLI (the CLI is not installed yet).
+- `broker-integration`: adding a broker module to `utils/` and using it from notebooks and strategies.
+- `ibkr`: Interactive Brokers through IB Gateway and `ib_async`: IBKR India (NSE/BSE) and global (US) accounts, contracts, market data, orders, running the Gateway on the server.
+
+## MCP servers
+
+- `kite` (Zerodha's hosted server, `https://mcp.kite.trade/mcp`) is configured in `.vscode/mcp.json`. Log in with its `login` tool, which returns a Kite link for the user to open. It includes order tools (`place_order`, `modify_order`, `cancel_order`, GTT tools) that act on the live account, so the safety rules below apply to them.
 
 ## Safety rules
 
@@ -67,5 +81,7 @@ This code can trade a live account with real money.
 - Broker APIs return empty lists when there's nothing to show (no positions today, no holdings). `pd.DataFrame([])` has no columns, so check `df.empty` before selecting columns.
 - Kite and Dhan access tokens expire daily. Dhan reports this as `DH-901 Invalid_Authentication`; ask the user to refresh the token rather than debugging the code.
 - The Kite API app is on the free Personal plan: `ltp`, `quote`, `ohlc` and historical data raise `PermissionException: Insufficient permission`. Holdings, positions and orders work, and `holdings()` includes a live `last_price`.
-- Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` instead.
 - Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.
+- Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` and `strategies` instead.
+- After `start_run()`, an uncaught exception is written to the run's log, not the terminal. If a strategy stops silently, read the newest `data/<strategy>/*.log`.
+- Printing a huge object (all 40,000 NFO instruments) in a notebook leaves the output blank in VS Code and bloats the `.ipynb`. Show a DataFrame or a filtered slice instead.

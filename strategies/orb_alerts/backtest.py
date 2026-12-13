@@ -1,27 +1,15 @@
-"""Backtest: Opening Range Breakout (ORB), intraday, long only, on 5-minute candles.
+"""Backtest of the ORB rules (rules.py) over many days of 5-minute candles.
 
-Rules (from the intraday blueprint):
-- Stocks: strategies/orb_universe.csv (Nifty 100 members). Each stock trades at most once a day.
-- Opening range: high and low of 09:15-09:30 (the first three 5-minute candles).
-- Filter: volume in the first 15 minutes at least RELVOL_MIN times its average over the previous 20 days.
-- Entry: a 5-minute candle closes above the opening-range high, above VWAP, with Nifty above today's open
-  (an index has no volume, so no VWAP). Buy at the next candle's open. No entries after LAST_ENTRY.
-- Stop: the opening-range low or entry - 1 ATR(14), whichever is closer to the entry.
-- Exits: half at TARGET_R x risk, then the stop moves to breakeven; everything exits at the next open after a
-  candle closes below VWAP or back inside the opening range; anything left goes at TIME_EXIT.
-  If a candle touches both stop and target, the stop is assumed first (the pessimistic case).
-- Risk: RISK_PER_TRADE of capital per trade, position value at most MAX_POSITION x capital,
-  at most MAX_TRADES_PER_DAY trades, no new entries after the day's closed trades lose DAILY_LOSS_LIMIT.
-- Costs: slippage on every fill, plus brokerage, STT, exchange, SEBI, stamp duty and GST (utils.costs).
+The rules and their parameters are in rules.py, shared with the live alerts (orb_alerts.py).
 
 Known biases: today's Nifty 100 members are used for the whole period (stocks that left the index are
 missing), and fills assume the next candle's open is available at that price.
 
 Run:
-    .venv/bin/python strategies/orb_backtest.py                      # Fyers, last 365 days, all stocks
-    .venv/bin/python strategies/orb_backtest.py --source yahoo --symbols 10   # quick check, ~60 days
+    .venv/bin/python strategies/orb_alerts/backtest.py                      # Fyers, last 365 days, all stocks
+    .venv/bin/python strategies/orb_alerts/backtest.py --source yahoo --symbols 10   # quick check, ~60 days
 Needs a Fyers login for today (.venv/bin/python -m utils.fyers). Candles are cached in data/fyers/candles.db.
-Trades are saved to data/orb_backtest/orb_backtest.db, tagged with the run ID.
+Each run writes data/orb_alerts/backtest/<start time>.log, and its trades to <start time>.db next to it.
 """
 
 import argparse
@@ -29,35 +17,33 @@ import csv
 import logging
 import math
 from datetime import date, timedelta
-from datetime import time as clock
-from pathlib import Path
 
 import pandas as pd
 
+from strategies.orb_alerts.indicators import atr, vwap
+from strategies.orb_alerts.rules import (
+    ATR_BARS,
+    CAPITAL,
+    DAILY_LOSS_LIMIT,
+    LAST_ENTRY,
+    MARKET_OPEN,
+    MAX_POSITION,
+    MAX_TRADES_PER_DAY,
+    OPENING_BARS,
+    RELVOL_DAYS,
+    RELVOL_MIN,
+    RELVOL_MIN_HISTORY,
+    RISK_PER_TRADE,
+    SLIPPAGE,
+    TARGET_R,
+    TIME_EXIT,
+    UNIVERSE,
+)
 from utils import fyers, yahoo
 from utils.costs import intraday_order_charges
-from utils.indicators import atr, vwap
-from utils.logs import setup_logging
-from utils.store import record
+from utils.run import record, start_run
 
-STRATEGY = 'orb_backtest'
-UNIVERSE = Path(__file__).with_name('orb_universe.csv')
-
-CAPITAL = 200_000  # ₹
-RISK_PER_TRADE = 0.005  # 0.5% of capital lost if the stop is hit
-MAX_POSITION = 1.0  # position value at most 1x capital (intraday margin allows more)
-MAX_TRADES_PER_DAY = 3
-DAILY_LOSS_LIMIT = 0.015  # stop taking new trades after closed trades lose 1.5% of capital in a day
-SLIPPAGE = 0.0002  # 0.02% worse price on every fill
-OPENING_BARS = 3  # 09:15-09:30 on 5-minute candles
-RELVOL_MIN = 1.5
-RELVOL_DAYS = 20
-RELVOL_MIN_HISTORY = 10  # days of history needed before relative volume counts
-ATR_BARS = 14
-TARGET_R = 2.0
-MARKET_OPEN = clock(9, 15)
-LAST_ENTRY = clock(14, 30)
-TIME_EXIT = clock(15, 10)
+STRATEGY = 'orb_alerts/backtest'  # its runs go in data/orb_alerts/backtest/
 
 log = logging.getLogger(STRATEGY)
 
@@ -205,7 +191,7 @@ def main():
     parser.add_argument('--symbols', type=int, default=0, help='use only the first N stocks (0 = all)')
     args = parser.parse_args()
 
-    run_id = setup_logging(STRATEGY)
+    run_id = start_run(STRATEGY)
     end = date.today() - timedelta(days=1)
     start = end - timedelta(days=args.days)
     with open(UNIVERSE, newline='') as f:
@@ -250,8 +236,8 @@ def main():
     lines += [f'Nifty 50 over the same period: {nifty_change:+.1%}']
     log.info('\n'.join(lines))
 
-    record(STRATEGY, 'trades', [
-        {**t, 'run_id': run_id, 'source': args.source,
+    record(STRATEGY, run_id, 'trades', [
+        {**t, 'source': args.source,
          'entry_time': t['entry_time'].isoformat(sep=' '), 'exit_time': t['exit_time'].isoformat(sep=' ')}
         for t in trades
     ])

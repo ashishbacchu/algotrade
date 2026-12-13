@@ -1,1 +1,1 @@
-"""Shared helpers for strategies: credentials and one login module per broker."""
+"""Infrastructure shared by strategies: credentials, broker logins and data, prices, Telegram, costs, and run logs and data."""

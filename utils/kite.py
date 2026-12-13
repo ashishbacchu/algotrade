@@ -54,16 +54,6 @@ def login():
     return kite
 
 
-def _rupees(amount, sign=False):
-    """Format whole rupees with Indian grouping, e.g. 1536539 -> '₹15,36,539' (sign=True adds '+' to gains)."""
-    amount = round(amount)
-    digits = str(abs(amount))
-    head, tail = digits[:-3], digits[-3:]
-    groups = [head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1]  # pairs of digits above the thousands
-    prefix = '-' if amount < 0 else ('+' if sign else '')
-    return prefix + '₹' + ','.join(groups + [tail])
-
-
 def _request_token(http_session, url):
     """Follow the login redirects until one carries request_token, and return it.
 
@@ -84,27 +74,3 @@ def _request_token(http_session, url):
 def holding_quantity(h):
     """Shares held, including T1 shares (bought recently, not yet in the demat account)."""
     return h['quantity'] + h.get('t1_quantity', 0)
-
-
-def holdings_summary(holdings):
-    """Return kite.holdings() as short text (for Telegram or logs): totals, then one line per stock."""
-    lines, invested, value, today = [], 0, 0, 0
-    for h in sorted(holdings, key=lambda h: h['tradingsymbol']):
-        qty = holding_quantity(h)
-        if not qty:
-            continue
-        cost = qty * h['average_price']
-        invested += cost
-        value += qty * h['last_price']
-        today += qty * h['day_change']
-        pnl = (h['last_price'] / h['average_price'] - 1) * 100 if h['average_price'] else 0
-        lines.append(f"{h['tradingsymbol']} ×{qty}  {h['last_price']:,.2f}  P&L {pnl:+.1f}%  today {h['day_change_percentage']:+.1f}%")
-
-    if not lines:
-        return 'No holdings'
-    pnl = value - invested
-    totals = [
-        f'Invested {_rupees(invested)} · Value {_rupees(value)}',
-        f'P&L {_rupees(pnl, sign=True)} ({pnl / invested * 100 if invested else 0:+.1f}%) · Today {_rupees(today, sign=True)}',
-    ]
-    return '\n'.join(totals + lines)

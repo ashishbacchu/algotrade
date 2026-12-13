@@ -46,7 +46,7 @@ The user trades both Indian and US markets through IBKR. These are normally **tw
 ## Setup in this project
 
 1. `pip install ib_async` into `.venv` and add `ib_async` to `dependencies` in `pyproject.toml`.
-2. `.env` keys for Python (prefix `IBKR_`):
+2. `.env` keys for Python (prefix `IBKR_`; add the same names, without values, to `.env.example`):
    ```
    IBKR_HOST=127.0.0.1
    IBKR_PORT=4002          # 4002 Gateway paper, 4001 Gateway live, 7497 TWS paper, 7496 TWS live
@@ -94,7 +94,7 @@ Always `ib.disconnect()` when a script finishes, after `ib.sleep(1)` so pending 
 
 - `ib_async` runs an event loop. In scripts, wait with `ib.sleep(seconds)`, **never `time.sleep()`**, which freezes all updates.
 - In Jupyter, call `util.startLoop()` once before connecting.
-- Unattended strategies follow `AGENTS.md`: `setup_logging('<strategy>')`, and `utils.store.record` for prices, signals and orders.
+- Unattended strategies follow `AGENTS.md`: `start_run('<strategy>')` first, and `utils.run.record` for prices, signals and orders.
 - The Gateway restarts daily. Long-running scripts must handle disconnects: check `ib.isConnected()` each loop and reconnect, or exit and let the scheduler restart them.
 
 ## Account data (read-only)
@@ -136,7 +136,7 @@ Follow the safety rules in `AGENTS.md`. For IBKR in particular:
    ```
    Statuses: `PendingSubmit`, `PreSubmitted`, `Submitted`, `Filled`, `Cancelled`, `ApiCancelled`, `Inactive` (rejected or not tradable; read `trade.log`), `ValidationError`.
 7. **Cancel:** `ib.cancelOrder(trade.order)`. Open orders: `ib.openTrades()`. Today's fills: `ib.fills()`.
-8. Record every order and fill with `utils.store.record(strategy, 'orders', ...)`.
+8. Record every order and fill with `utils.run.record(strategy, run_id, 'orders', ...)`.
 
 For F&O, validate quantity against the contract's lot size before ordering (see the contracts reference). Keep the Gateway's "Read-Only API" setting on until the user is ready to trade through the API: it is the only switch that actually blocks orders.
 

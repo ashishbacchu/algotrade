@@ -1,6 +1,6 @@
 # Running IB Gateway on the Oracle server
 
-`ib_async` needs a logged-in IB Gateway next to the scripts. This covers running it unattended on the cloud server described in `docs/oracle-cloud.md`.
+`ib_async` needs a logged-in IB Gateway next to the scripts. This covers running it unattended on the Oracle Cloud server (`ssh algotrade`; see "Server" in `AGENTS.md`).
 
 ## Memory: check first
 
