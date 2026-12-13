@@ -23,12 +23,13 @@ data/                      # git-ignored, mirrors strategies/
   <strategy>/              # <start time>.log and <start time>.db for every run
 .env                       # credentials, git-ignored
 .env.example               # the same key names without values, committed
+requirements.txt           # exact versions of everything in .venv, rewritten on every commit
 ```
 
 Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`), and `contrarian_liquidity_options_strategy` (practice notebook, detection rules and tests; no main file yet, so not deployed).
 
 Keep the project this small:
-- Don't add top-level folders or files (docs/, logs/, scripts/, requirements.txt, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
+- Don't add top-level folders or files (docs/, logs/, scripts/, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
 - `utils/` holds infrastructure only: credentials, broker logins and their data, price sources, Telegram, trading costs, and run logs and data. A strategy's own logic (signals, indicators, levels, watchlists, message texts, summaries) goes in that strategy's folder. If a second strategy needs the same logic, ask before moving it to `utils/`.
 - Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
 - Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
@@ -37,6 +38,7 @@ Keep the project this small:
 - Tests sit next to the code they test, as `test_*.py`: `.venv/bin/python -m pytest strategies/<strategy> -q`.
 - When moving or renaming a strategy or its files, update the paths in its docstrings and the server's crontab in the same change (see Server).
 - The project's Python is `.venv/` (`source .venv/bin/activate`), with the project installed in editable mode (`pip install -e .` from `pyproject.toml`), so `utils` and `strategies` import from any folder. Never add `sys.path` hacks. New top-level packages go in `packages` in `pyproject.toml`, then reinstall.
+- Install packages with pip into `.venv`, and add the ones the code imports to `dependencies` in `pyproject.toml`. `requirements.txt` holds the exact versions: a git pre-commit hook (`.git/hooks/pre-commit`, set up on this Mac and the server) rewrites it with `pip freeze --exclude-editable` on every commit, so never edit it by hand. After a `git pull`, run `.venv/bin/pip install -r requirements.txt` so the machine matches. On a new clone, copy that hook over first.
 
 ## Credentials
 
