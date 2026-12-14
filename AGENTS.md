@@ -7,7 +7,7 @@ Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kitecon
 ```
 utils/                     # infrastructure only, one sub-folder per category; import as `utils.<category>.<module>`
   core/                    #   env.py: load_env(), credentials from .env · run.py: start_run(), record(), try_record(), query(), runs' logs and databases in data/
-  brokers/                 #   kite.py dhan.py fyers.py: one module per broker, login() plus that broker's account and market data
+  brokers/                 #   kite.py dhan.py fyers.py: one module per broker, login() plus that broker's account and market data (fyers.py also candles(), quotes(), symbol_master(), live_feed())
   market_data/             #   yahoo.py: get_price(), candles() without a broker
   notifications/           #   telegram.py: send_message(), try_send(), read_messages()
   costs/                   #   charges.py: intraday_order_charges()
@@ -25,7 +25,7 @@ data/                      # git-ignored, mirrors strategies/
 requirements.txt           # exact versions of everything in .venv, rewritten on every commit
 ```
 
-Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`; not deployed since its cron job was removed), and `contrarian_liquidity_options_strategy` (practice notebook, detection rules and tests; no main file yet, so not deployed).
+Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`; not deployed since its cron job was removed), and `contrarian_liquidity_options_strategy` (paper only: records order books through the free Fyers feed and sends Telegram alerts for the PDF's option pick and its exit; not deployed yet, see its docstring for the cron job and the 5-level / 49-stock limits of free data).
 
 Keep the project this small:
 - Don't add top-level folders or files (docs/, logs/, scripts/, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.

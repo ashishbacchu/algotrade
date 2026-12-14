@@ -1,7 +1,12 @@
-"""FYERS login and candles, using credentials from the project's .env.
+"""FYERS login, candles, quotes, the public symbol master and the live market feed, using credentials from .env.
 
-    from utils.brokers.fyers import candles, login
+    from utils.brokers.fyers import candles, live_feed, login, quotes, symbol_master
     df = candles('NSE:SBIN-EQ', '5', date(2026, 1, 1), date.today())
+    quotes(['NSE:SBIN-EQ'])                      # {'NSE:SBIN-EQ': {'lp': ..., 'prev_close_price': ..., 'volume': ...}}
+    symbol_master('NSE_FO')                       # every NSE F&O contract: lot size, expiry, strike, option type
+    feed = live_feed(depth_symbols, quote_symbols, on_depth, on_quote)   # 5-level depth and full quotes
+
+The Standard (free) plan allows 100 live-feed symbols in total and 50 data requests a minute.
 
 The day's access token is saved to data/fyers/token.json (git-ignored), so scripts log in once a day.
 Run `.venv/bin/python -m utils.brokers.fyers` to log in now (cron does this at 08:45); a failure goes to Telegram.
@@ -9,6 +14,7 @@ Run `.venv/bin/python -m utils.brokers.fyers` to log in now (cron does this at 0
 
 import base64
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -30,9 +36,20 @@ FOLDER = ROOT / "data" / "fyers"  # git-ignored: today's token, the candle cache
 TOKEN_FILE = FOLDER / "token.json"
 CACHE = FOLDER / "candles.db"
 MAX_DAYS = 90  # days per history request (Fyers allows 100 for intraday resolutions)
-MIN_GAP = 1.25  # seconds between history requests: the Standard plan allows 50 per minute
+MIN_GAP = 1.25  # seconds between data requests (history, quotes): the Standard plan allows 50 per minute
+QUOTES_PER_REQUEST = 50  # Standard plan
+MASTER_URL = "https://public.fyers.in/sym_details/{segment}.csv"
+# Columns of the public symbol master files, which have no header row
+MASTER_COLUMNS = [
+    "fytoken", "description", "instrument_type", "lot_size", "tick_size", "isin", "session", "updated", "expiry",
+    "symbol", "exchange", "segment", "scrip_code", "underlying", "underlying_scrip_code", "strike", "option_type",
+    "underlying_fytoken", "reserved1", "reserved2", "reserved3",
+]
+DEPTH_LEVELS = 5  # levels per side on the data socket (50-level depth needs the separate TBT socket)
 
+log = logging.getLogger(__name__)
 _client = None
+_socket_token = None  # "APPID-100:token", what the websocket authenticates with
 _last_request = 0.0
 
 
@@ -66,7 +83,7 @@ def _client_for(client_id, token):
 
 def login(fresh=False):
     """Return a FYERS client, reusing today's saved access token unless fresh=True."""
-    global _client
+    global _client, _socket_token
     if _client is not None and not fresh:
         return _client
     client_id = load_env(["FYERS_CLIENT_ID"])["FYERS_CLIENT_ID"]
@@ -77,6 +94,7 @@ def login(fresh=False):
             saved = {}
         if saved.get("date") == date.today().isoformat() and saved.get("client_id") == client_id:
             _client = _client_for(client_id, saved["token"])
+            _socket_token = f"{client_id}:{saved['token']}"
             return _client
     token = _new_token()
     FOLDER.mkdir(parents=True, exist_ok=True)
@@ -84,6 +102,7 @@ def login(fresh=False):
     os.chmod(TOKEN_FILE, 0o600)
     TOKEN_FILE.write_text(json.dumps({"date": date.today().isoformat(), "client_id": client_id, "token": token}))
     _client = _client_for(client_id, token)
+    _socket_token = f"{client_id}:{token}"
     return _client
 
 
@@ -150,10 +169,8 @@ def _new_token():
 
 def _history(symbol, resolution, start, end):
     """One history request (at most 100 days) as a DataFrame; time is IST without a timezone."""
-    global _last_request
     for attempt in range(3):
-        time.sleep(max(0.0, _last_request + MIN_GAP - time.time()))
-        _last_request = time.time()
+        _wait_turn()
         response = login().history({
             "symbol": symbol, "resolution": resolution, "date_format": "1",
             "range_from": start.isoformat(), "range_to": end.isoformat(), "cont_flag": "1",
@@ -217,6 +234,102 @@ def candles(symbol, resolution, start, end):
         return cached
     fresh = _history(symbol, resolution, max(start, today), today)
     return fresh if cached.empty else pd.concat([cached, fresh], ignore_index=True)
+
+
+def _wait_turn():
+    """Space data requests MIN_GAP apart, so a script stays under the plan's per-minute limit."""
+    global _last_request
+    time.sleep(max(0.0, _last_request + MIN_GAP - time.time()))
+    _last_request = time.time()
+
+
+def quotes(symbols):
+    """Latest quotes as {symbol: fields}; fields include lp (last price), prev_close_price, volume, bid, ask."""
+    out = {}
+    symbols = list(symbols)
+    for i in range(0, len(symbols), QUOTES_PER_REQUEST):
+        _wait_turn()
+        response = login().quotes({"symbols": ",".join(symbols[i:i + QUOTES_PER_REQUEST])})
+        if response.get("s") != "ok":
+            raise RuntimeError(f"FYERS quotes failed: {response.get('code')} {response.get('message')}")
+        for item in response.get("d", []):
+            if isinstance(item.get("v"), dict) and item["v"].get("s") != "error":
+                out[item["n"]] = item["v"]
+    return out
+
+
+def symbol_master(segment):
+    """FYERS' public symbol master for a segment ('NSE_FO', 'NSE_CM', ...) as a DataFrame, downloaded once a day.
+
+    Columns are MASTER_COLUMNS; expiry is an epoch in seconds (0 for cash), strike -1 and option_type 'XX'
+    for non-options. instrument_type: 11 index future, 13 stock future, 14 index option, 15 stock option.
+    """
+    path = FOLDER / f"{segment}-{date.today():%Y-%m-%d}.csv"
+    if not path.exists():
+        response = requests.get(MASTER_URL.format(segment=segment), timeout=60)
+        response.raise_for_status()
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        for old in FOLDER.glob(f"{segment}-*.csv"):
+            old.unlink()
+        path.write_bytes(response.content)
+    df = pd.read_csv(path, header=None, names=MASTER_COLUMNS, usecols=range(len(MASTER_COLUMNS)), dtype={"isin": str})
+    df["expiry"] = pd.to_numeric(df["expiry"], errors="coerce").fillna(0).astype(int)
+    return df
+
+
+def depth_message(msg):
+    """A data-socket depth message as {'symbol', 'bids', 'asks'}, each side [(price, size, orders)] best first."""
+    return {
+        "symbol": msg["symbol"],
+        **{side: [(msg.get(f"{prefix}_price{i}", 0), msg.get(f"{prefix}_size{i}", 0), msg.get(f"{prefix}_order{i}", 0))
+                  for i in range(1, DEPTH_LEVELS + 1)]
+           for side, prefix in (("bids", "bid"), ("asks", "ask"))},
+    }
+
+
+def quote_message(msg):
+    """A data-socket full-mode quote as {'symbol', 'ltp', 'prev_close', 'volume', 'total_buy_qty', 'total_sell_qty'}."""
+    return {
+        "symbol": msg["symbol"], "ltp": msg.get("ltp"), "prev_close": msg.get("prev_close_price"),
+        "volume": msg.get("vol_traded_today"), "total_buy_qty": msg.get("tot_buy_qty"),
+        "total_sell_qty": msg.get("tot_sell_qty"),
+    }
+
+
+def live_feed(depth_symbols, quote_symbols, on_depth, on_quote, on_error=None):
+    """Start the data socket and return it (call .close_connection() to stop). Runs in the SDK's own threads.
+
+    on_depth gets depth_message() dicts for depth_symbols, on_quote gets quote_message() dicts for quote_symbols.
+    on_error gets anything else that reports a problem, such as a token or symbol-limit error.
+    Both subscriptions share one channel: subscribing on another channel would pause the first.
+    """
+    from fyers_apiv3.FyersWebsocket import data_ws
+
+    login()
+    report = on_error or (lambda message: log.warning("FYERS feed: %s", message))
+
+    def message(msg):
+        kind = msg.get("type") if isinstance(msg, dict) else None
+        if kind == "dp":
+            on_depth(depth_message(msg))
+        elif kind == "sf":
+            on_quote(quote_message(msg))
+        elif isinstance(msg, dict) and (msg.get("s") == "error" or kind == "msg"):
+            report(msg)
+
+    def connected():
+        if depth_symbols:
+            socket.subscribe(symbols=list(depth_symbols), data_type="DepthUpdate")
+        if quote_symbols:
+            socket.subscribe(symbols=list(quote_symbols), data_type="SymbolUpdate")
+
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    socket = data_ws.FyersDataSocket(
+        access_token=_socket_token, log_path=str(FOLDER), litemode=False, write_to_file=False, reconnect=True,
+        on_connect=connected, on_message=message, on_error=report, on_close=lambda m: log.info("FYERS feed closed: %s", m),
+    )
+    socket.connect()
+    return socket
 
 
 if __name__ == "__main__":
