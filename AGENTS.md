@@ -25,7 +25,7 @@ data/                      # git-ignored, mirrors strategies/
 requirements.txt           # exact versions of everything in .venv, rewritten on every commit
 ```
 
-Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`; not deployed since its cron job was removed), and `contrarian_liquidity_options_strategy` (paper only: records order books through the free Fyers feed and sends Telegram alerts for the PDF's option pick and its exit; not deployed yet, see its docstring for the cron job and the 5-level / 49-stock limits of free data).
+Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`; not deployed since its cron job was removed), and `contrarian_liquidity_options_strategy` (paper only: records order books through the free Fyers feed and sends Telegram alerts for the PDF's option pick and its exit; deployed: cron starts it at 09:05 on weekdays; see its docstring for the 5-level / 49-stock limits of free data).
 
 Keep the project this small:
 - Don't add top-level folders or files (docs/, logs/, scripts/, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
@@ -56,6 +56,7 @@ Keep the project this small:
 Strategies run unattended on an Oracle Cloud Always Free Ubuntu server: `ssh algotrade`, project in `~/algotrade`, clock in IST. Code reaches it through GitHub: commit and push here, then `git pull` there. Work also happens on the server, so check `git status` there and get its changes pushed before restructuring anything.
 
 `crontab -l` on the server runs this Monday to Friday, from `~/algotrade` with `.venv/bin/python`:
+- 09:05 `strategies/contrarian_liquidity_options_strategy/contrarian_liquidity_options_strategy.py`: paper only, stops by itself at 15:30 (added 14 Dec 2026)
 - 09:10 `strategies/price_alerts/price_alerts.py`
 
 The Fyers login (08:45, `-m utils.brokers.fyers`) and `orb_alerts` (09:00) jobs were removed on 13 Dec 2026; their lines are in `~/crontab.bak.20261213-1742` on the server.
