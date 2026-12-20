@@ -147,6 +147,19 @@ def test_a_backtest_trade_still_open_at_the_end_of_the_data_closes_there():
     assert b['exit_reason'].endswith('end of data')
 
 
+def test_live_replay_does_not_enter_on_a_future_candle():
+    assert live(at(TODAY, 3) + timedelta(minutes=4)) == []
+    assert len(live(at(TODAY, 4))) == 1
+
+
+def test_missing_candles_cannot_move_entry_past_the_cutoff():
+    df = stock()
+    keep = (df['time'].dt.date < TODAY) | (df['time'] <= at(TODAY, 3)) | (df['time'].dt.time > O.LAST_ENTRY)
+    partial = df[keep]
+    assert live(at(TODAY, 77), df=partial) == []
+    assert B.simulate_symbol('AAA', partial, B.nifty_above_open(nifty())) == []
+
+
 # ---------------------------------------------------------------- the live loop, a whole fake day
 
 @pytest.fixture
@@ -189,7 +202,6 @@ def fake_day(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'excepthook', sys.excepthook)
     monkeypatch.setattr(fyers, 'candles', candles)
     monkeypatch.setattr(fyers, 'login', lambda fresh=False: None)
-    monkeypatch.setattr(O, 'send_message', sent.append)
     monkeypatch.setattr(telegram, 'send_message', sent.append)
     for name, value in [('datetime', Now), ('date', Today), ('time', Sleep), ('UNIVERSE', universe)]:
         monkeypatch.setattr(O, name, value)
@@ -208,6 +220,20 @@ def test_a_live_day_sends_each_step_once(fake_day):
     assert sent[-1].startswith('📊 ORB paper trades: closed for the day')
     again = fake_day()
     assert [m.split()[0] for m in again] == ['✅', '📊'], 'a restart the same day repeats no alert'
+    assert len(run.query('orb_alerts', 'SELECT * FROM alerts')) == 3
+
+
+def test_startup_telegram_failure_does_not_stop_the_orb_day(fake_day, monkeypatch):
+    send = telegram.send_message
+
+    def flaky(text):
+        if text.startswith('✅'):
+            raise RuntimeError('temporary outage')
+        return send(text)
+
+    monkeypatch.setattr(telegram, 'send_message', flaky)
+    sent = fake_day()
+    assert sent[-1].startswith('📊')
     assert len(run.query('orb_alerts', 'SELECT * FROM alerts')) == 3
 
 

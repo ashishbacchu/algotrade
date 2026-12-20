@@ -35,6 +35,7 @@ RENEW_BEFORE = timedelta(minutes=15)  # make a new token this long before the sa
 TIMEOUT = 15
 
 _client = None
+_client_key = None
 CAPABILITIES = frozenset({'holdings', 'quotes', 'candles'})
 _last_data_request = 0.0
 
@@ -142,39 +143,61 @@ def live_feed(depth_symbols, quote_symbols, on_depth, on_quote, on_error=None):
 
 def login(fresh=False):
     """Return a Dhan client, reusing the saved access token while it is valid unless fresh=True."""
-    global _client
-    if _client is not None and not fresh:
-        return _client
+    global _client, _client_key
     client_id, token = _token(fresh)
-    _client = dhanhq(DhanContext(client_id, token))
+    if _client is None or fresh or _client_key != (client_id, token):
+        _client = dhanhq(DhanContext(client_id, token))
+        _client_key = (client_id, token)
     return _client
+
+
+def _saved_token(client_id):
+    """A valid cached token, or None for a missing, malformed, expired or wrong-account cache."""
+    try:
+        saved = json.loads(TOKEN_FILE.read_text())
+        if not isinstance(saved, dict) or saved.get('client_id') != client_id:
+            return None
+        expiry = datetime.fromisoformat(saved['expiry'])
+        token = saved['token']
+        if isinstance(token, str) and token and datetime.now(expiry.tzinfo) < expiry - RENEW_BEFORE:
+            return token
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def _new_token(env):
+    """Request a token without exposing credentials from the response body or request URL."""
+    totp = pyotp.TOTP(env['DHAN_TOTP_SECRET']).now()
+    try:
+        response = requests.post(TOKEN_URL, timeout=TIMEOUT, allow_redirects=False,
+                                 params={'dhanClientId': env['DHAN_CLIENT_ID'], 'pin': env['DHAN_PIN'], 'totp': totp})
+        if response.status_code != 200:
+            raise RuntimeError(f'Dhan login failed (HTTP {response.status_code}); check the PIN and TOTP setup')
+        body = response.json()
+    except (requests.RequestException, ValueError) as e:
+        raise RuntimeError(f'Dhan login failed: {type(e).__name__}') from None  # the URL holds the PIN: not shown
+    token = body.get('accessToken') if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token:
+        raise RuntimeError('Dhan login failed: missing access token; check the PIN and TOTP setup')
+    expiry = body.get('expiryTime') or (datetime.now() + timedelta(hours=24)).isoformat()
+    try:
+        expires = datetime.fromisoformat(expiry)
+        if expires <= datetime.now(expires.tzinfo) + RENEW_BEFORE:
+            raise ValueError('Expired token')
+    except (TypeError, ValueError):
+        raise RuntimeError('Dhan login failed: invalid token expiry') from None
+    return token, expiry
 
 
 def _token(fresh):
     """(client ID, access token): the saved one if still valid, else a new one, saved."""
     env = load_env(REQUIRED_KEYS)
     client_id = env['DHAN_CLIENT_ID']
-    if not fresh and TOKEN_FILE.exists():
-        try:
-            saved = json.loads(TOKEN_FILE.read_text())
-            expiry = datetime.fromisoformat(saved['expiry'])
-        except (ValueError, KeyError):
-            saved, expiry = {}, datetime.min
-        if saved.get('client_id') == client_id and datetime.now() < expiry - RENEW_BEFORE:
-            return client_id, saved['token']
-
-    totp = pyotp.TOTP(env['DHAN_TOTP_SECRET']).now()
-    try:
-        response = requests.post(TOKEN_URL, timeout=TIMEOUT,
-                                 params={'dhanClientId': client_id, 'pin': env['DHAN_PIN'], 'totp': totp})
-        body = response.json()
-    except (requests.RequestException, ValueError) as e:
-        raise RuntimeError(f'Dhan login failed: {type(e).__name__}') from None  # the URL holds the PIN: not shown
-    token = body.get('accessToken') if isinstance(body, dict) else None
-    if not token:
-        reason = body.get('errorMessage') or body.get('message') or f'HTTP {response.status_code}' if isinstance(body, dict) else ''
-        raise RuntimeError(f'Dhan login failed: {reason}')
-    expiry = body.get('expiryTime') or (datetime.now() + timedelta(hours=24)).isoformat()
+    token = None if fresh else _saved_token(client_id)
+    if token:
+        return client_id, token
+    token, expiry = _new_token(env)
 
     FOLDER.mkdir(parents=True, exist_ok=True)
     TOKEN_FILE.touch(mode=0o600)

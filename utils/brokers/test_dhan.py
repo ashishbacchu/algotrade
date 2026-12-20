@@ -31,7 +31,8 @@ def setup(monkeypatch, tmp_path):
     )
     calls = []
 
-    def post(url, timeout, params):
+    def post(url, timeout, params, allow_redirects):
+        assert allow_redirects is False
         calls.append(params)
         expiry = (datetime.now() + timedelta(hours=24)).isoformat()
         return FakeResponse({'accessToken': f'token{len(calls)}', 'expiryTime': expiry})
@@ -66,13 +67,13 @@ def test_login_returns_one_client(setup):
     assert dhan.login() is client and len(setup) == 1
 
 
-def test_failed_login_names_the_reason_but_not_the_pin(setup, monkeypatch):
-    monkeypatch.setattr(dhan.requests, 'post', lambda url, timeout, params: FakeResponse({'errorMessage': 'Invalid TOTP'}, 400))
-    with pytest.raises(RuntimeError, match='Invalid TOTP') as error:
+def test_failed_login_does_not_expose_the_response_or_pin(setup, monkeypatch):
+    monkeypatch.setattr(dhan.requests, 'post', lambda *args, **kwargs: FakeResponse({'errorMessage': 'pin=9999'}, 400))
+    with pytest.raises(RuntimeError, match='HTTP 400') as error:
         dhan._token(fresh=True)
     assert '9999' not in str(error.value)
 
-    def unreachable(url, timeout, params):
+    def unreachable(url, timeout, params, allow_redirects):
         raise dhan.requests.ConnectionError(f'cannot reach {url}?pin=9999')
 
     monkeypatch.setattr(dhan.requests, 'post', unreachable)
@@ -139,3 +140,47 @@ def test_profile_handles_network_errors_without_exposing_details(setup, monkeypa
         dhan.profile()
     assert 'private request' not in str(error.value)
     assert error.value.__suppress_context__
+
+
+@pytest.mark.parametrize('cache', [None, [], {}, {'expiry': None},
+    {'client_id': ENV['DHAN_CLIENT_ID'], 'expiry': 'not-a-date', 'token': 'old'},
+    {'client_id': ENV['DHAN_CLIENT_ID'], 'expiry': '2099-01-01T00:00:00'},
+    {'client_id': ENV['DHAN_CLIENT_ID'], 'expiry': '2099-01-01T00:00:00', 'token': 42},
+])
+def test_invalid_cache_renews_instead_of_crashing(setup, cache):
+    dhan.TOKEN_FILE.write_text(json.dumps(cache))
+    assert dhan._token(False)[1] == 'token1'
+
+
+def test_timezone_aware_cached_expiry_is_supported(setup):
+    dhan.TOKEN_FILE.write_text(json.dumps({
+        'client_id': ENV['DHAN_CLIENT_ID'], 'token': 'cached', 'expiry': '2099-01-01T00:00:00+05:30',
+    }))
+    assert dhan._token(False)[1] == 'cached'
+    assert setup == []
+
+
+def test_cached_client_is_replaced_when_its_token_expires(setup):
+    first = dhan.login()
+    dhan.TOKEN_FILE.write_text(json.dumps({
+        'client_id': ENV['DHAN_CLIENT_ID'], 'token': 'token1', 'expiry': '2000-01-01T00:00:00',
+    }))
+    assert dhan.login() is not first
+    assert len(setup) == 2
+
+
+def test_profile_force_refresh_is_used_by_next_login(setup, monkeypatch):
+    first = dhan.login()
+    monkeypatch.setattr(dhan.requests, 'get', lambda *args, **kwargs: FakeResponse({'dhanClientId': ENV['DHAN_CLIENT_ID']}))
+    dhan.profile(fresh=True)
+    assert dhan.login() is not first
+    assert len(setup) == 2
+
+
+@pytest.mark.parametrize('body', [None, [], {'accessToken': 12}, {'accessToken': 'x', 'expiryTime': 'bad'},
+                                {'accessToken': 'x', 'expiryTime': '2000-01-01T00:00:00'}])
+def test_invalid_token_responses_are_not_cached(setup, monkeypatch, body):
+    monkeypatch.setattr(dhan.requests, 'post', lambda *args, **kwargs: FakeResponse(body))
+    with pytest.raises(RuntimeError, match='Dhan login failed'):
+        dhan.login()
+    assert not dhan.TOKEN_FILE.exists()

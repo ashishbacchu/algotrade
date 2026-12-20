@@ -9,7 +9,7 @@
 The Standard (free) plan allows 100 live-feed symbols in total and 50 data requests a minute.
 
 The day's access token is saved to data/historical/fyers/token.json (git-ignored), so scripts log in once a day.
-Run `.venv/bin/python -m utils.brokers.fyers` to log in now (cron does this at 08:45); a failure goes to Telegram.
+Run `.venv/bin/python -m utils.brokers.fyers` to log in now; a failure goes to Telegram.
 """
 
 import base64
@@ -49,6 +49,7 @@ DEPTH_LEVELS = 5  # levels per side on the data socket (50-level depth needs the
 
 log = logging.getLogger(__name__)
 _client = None
+_client_key = None
 _socket_token = None  # "APPID-100:token", what the websocket authenticates with
 _last_request = 0.0
 
@@ -79,11 +80,13 @@ def _encode(value):
 
 def _post(session, url, payload, step):
     try:
-        response = session.post(url, json=payload, timeout=15)
+        response = session.post(url, json=payload, timeout=15, allow_redirects=False)
         response.raise_for_status()
+        if response.is_redirect:
+            raise RuntimeError(f"FYERS {step} failed: unexpected redirect")
         data = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise RuntimeError(f"FYERS {step} failed: request or response error") from exc
+    except (requests.RequestException, ValueError):
+        raise RuntimeError(f"FYERS {step} failed: request or response error") from None
     if not isinstance(data, dict):
         raise RuntimeError(f"FYERS {step} failed: invalid response")
     return data
@@ -103,27 +106,32 @@ def _client_for(client_id, token):
 
 def login(fresh=False):
     """Return a FYERS client, reusing today's saved access token unless fresh=True."""
-    global _client, _socket_token
-    if _client is not None and not fresh:
-        return _client
+    global _client, _client_key, _socket_token
     client_id = load_env(["FYERS_CLIENT_ID"])["FYERS_CLIENT_ID"]
-    if not fresh and TOKEN_FILE.exists():
-        try:
-            saved = json.loads(TOKEN_FILE.read_text())
-        except ValueError:
-            saved = {}
-        if saved.get("date") == date.today().isoformat() and saved.get("client_id") == client_id:
-            _client = _client_for(client_id, saved["token"])
-            _socket_token = f"{client_id}:{saved['token']}"
-            return _client
-    token = _new_token()
-    FOLDER.mkdir(parents=True, exist_ok=True)
-    TOKEN_FILE.touch(mode=0o600)
-    os.chmod(TOKEN_FILE, 0o600)
-    TOKEN_FILE.write_text(json.dumps({"date": date.today().isoformat(), "client_id": client_id, "token": token}))
-    _client = _client_for(client_id, token)
+    token = None if fresh else _saved_token(client_id)
+    if not token:
+        token = _new_token()
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        TOKEN_FILE.touch(mode=0o600)
+        os.chmod(TOKEN_FILE, 0o600)
+        TOKEN_FILE.write_text(json.dumps({"date": date.today().isoformat(), "client_id": client_id, "token": token}))
+    if _client is None or fresh or _client_key != (client_id, token):
+        _client = _client_for(client_id, token)
+        _client_key = (client_id, token)
     _socket_token = f"{client_id}:{token}"
     return _client
+
+
+def _saved_token(client_id):
+    """Read today's token; invalid or incomplete cache files behave like cache misses."""
+    try:
+        saved = json.loads(TOKEN_FILE.read_text())
+    except (OSError, ValueError):
+        return None
+    if (isinstance(saved, dict) and saved.get("date") == date.today().isoformat()
+            and saved.get("client_id") == client_id and isinstance(saved.get("token"), str)):
+        return saved["token"] or None
+    return None
 
 
 def _new_token():
@@ -180,8 +188,8 @@ def _new_token():
     oauth.set_token(auth_codes[0])
     try:
         response = oauth.generate_token()
-    except (requests.RequestException, ValueError) as exc:
-        raise RuntimeError("FYERS access token exchange failed: request or response error") from exc
+    except (requests.RequestException, ValueError):
+        raise RuntimeError("FYERS access token exchange failed: request or response error") from None
     if not isinstance(response, dict):
         raise RuntimeError("FYERS access token exchange failed: invalid response")
     return _required(response, "access_token", "access token exchange")
@@ -284,6 +292,8 @@ def symbol_master(segment):
     Columns are MASTER_COLUMNS; expiry is an epoch in seconds (0 for cash), strike -1 and option_type 'XX'
     for non-options. instrument_type: 11 index future, 13 stock future, 14 index option, 15 stock option.
     """
+    if segment not in {'NSE_CM', 'NSE_FO', 'NSE_CD', 'BSE_CM', 'BSE_FO', 'BSE_CD', 'MCX_COM'}:
+        raise ValueError('Unsupported FYERS symbol-master segment')
     path = FOLDER / f"{segment}-{date.today():%Y-%m-%d}.csv"
     if not path.exists():
         response = requests.get(MASTER_URL.format(segment=segment), timeout=60)

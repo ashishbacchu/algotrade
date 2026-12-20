@@ -119,32 +119,45 @@ def relative_volume(df, day, p=None):
     return today['volume'].iloc[:p['OPENING_BARS']].sum() / (sum(history) / len(history))
 
 
-def day_trades(symbol, df, nifty_ok, now, p=None):
-    """Today's paper trade for one stock (a list with at most one trade), replaying today's candles.
-
-    df holds the candles of the days before up to now, so ATR runs on from earlier days as in the backtest.
-    """
+def prepare_candles(df, p=None):
+    """Sorted candles with daily VWAP and continuous ATR, shared by live replay and backtests."""
     p = _settings(p)
     df = df.sort_values('time').reset_index(drop=True)
     df['vwap'] = vwap(df)
     df['atr'] = atr(df, p['ATR_BARS'])
-    today = now.date()
-    g = df[df['time'].dt.date == today].reset_index(drop=True)
-    complete = g[g['time'] + p['CANDLE'] <= now]
-    relvol = relative_volume(df, today, p=p)
-    if len(complete) < p['OPENING_BARS'] or relvol is None or relvol < p['RELVOL_MIN']:
-        return []
+    return df
+
+
+def trade_for_day(symbol, g, relvol, nifty_ok, now=None, p=None):
+    """At most one trade from a prepared day's candles; now limits live replay to completed signals."""
+    p = _settings(p)
+    g = g.reset_index(drop=True)
+    complete = g if now is None else g[g['time'] + p['CANDLE'] <= now]
+    if (len(complete) < p['OPENING_BARS'] or g['time'].iloc[0].time() != p['MARKET_OPEN']
+            or relvol is None or relvol < p['RELVOL_MIN']):
+        return None
     range_high = g['high'].iloc[:p['OPENING_BARS']].max()
     range_low = g['low'].iloc[:p['OPENING_BARS']].min()
-
-    for i in range(p['OPENING_BARS'], len(complete)):
-        bar = g.iloc[i]
-        if (bar['time'] + p['CANDLE']).time() > p['LAST_ENTRY']:
+    for i in range(p['OPENING_BARS'], min(len(complete), len(g) - 1)):
+        bar, entry_bar = g.iloc[i], g.iloc[i + 1]
+        if entry_bar['time'].time() > p['LAST_ENTRY']:
+            break
+        if now is not None and entry_bar['time'] > now:
             break
         if bar['close'] > range_high and bar['close'] > bar['vwap'] and nifty_ok.get(bar['time'], False):
-            trade = follow(symbol, g, i, range_high, range_low, relvol, now, p=p)
-            return [trade] if trade else []  # one trade per stock per day, as in the backtest
-    return []
+            return follow(symbol, g, i, range_high, range_low, relvol, now, p=p)
+    return None
+
+
+def day_trades(symbol, df, nifty_ok, now, p=None):
+    """Today's paper trade; earlier candles keep ATR and relative volume consistent with the backtest."""
+    p = _settings(p)
+    df = prepare_candles(df, p=p)
+    today = now.date()
+    g = df[df['time'].dt.date == today].reset_index(drop=True)
+    relvol = relative_volume(df, today, p=p)
+    trade = trade_for_day(symbol, g, relvol, nifty_ok, now, p=p)
+    return [trade] if trade else []
 
 
 def apply_daily_limits(candidates, p=None):

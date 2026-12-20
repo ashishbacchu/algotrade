@@ -50,7 +50,7 @@ from strategies.orb_alerts.rules import (
 )
 from utils.brokers.api import get_broker, require
 from utils.core.run import query, start_run, try_record
-from utils.notifications.telegram import send_message, try_send
+from utils.notifications.telegram import try_send
 
 BROKER = 'fyers'  # 'fyers', 'kite' or 'dhan'; candle access requires the broker data plan
 UNIVERSE = Path(__file__).with_name('universe.csv')
@@ -168,9 +168,9 @@ def main():
     try:
         broker.login()
     except Exception as e:
-        send_message(f'⚠️ ORB alerts not started: {BROKER} login failed ({e})')
+        try_send(f'⚠️ ORB alerts not started: {BROKER} login failed ({type(e).__name__})')
         raise
-    send_message(f'✅ ORB alerts started (paper only, no orders): {len(symbols)} stocks, {BROKER} {RESOLUTION}-minute candles')
+    try_send(f'✅ ORB alerts started (paper only, no orders): {len(symbols)} stocks, {BROKER} {RESOLUTION}-minute candles')
 
     # Fill the candle cache for the earlier days now, so the rounds only fetch today
     for n, symbol in enumerate(symbols, 1):

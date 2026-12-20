@@ -78,7 +78,7 @@ def test_option_choice():
 
 
 def test_expiry_exit_day_skips_weekends():
-    assert trades.last_trading_day_before(date(2026, 12, 28), main.is_trading_day) == date(2026, 12, 25)
+    assert trades.last_trading_day_before(date(2026, 12, 28), trades.is_trading_day) == date(2026, 12, 25)
 
 
 # ---------------------------------------------------------------- a whole day
@@ -169,6 +169,27 @@ def test_a_quiet_futures_book_means_no_trade(day):
     session.recorder.on_quote = lambda msg, now: None  # no book ratios, no volume, no quotes at all
     play_morning(session)
     assert 'positions' not in saved and sent == []
+
+
+def test_feed_check_records_data_without_creating_trades(day):
+    session, saved, sent, _ = day
+    session.paper_trading = False
+    play_morning(session)
+    assert saved['large_orders'] and saved['book'] and saved['volume']
+    assert 'records' not in saved and 'positions' not in saved
+    assert not session.consumed and sent == []
+
+
+def test_feed_check_does_not_close_existing_positions(day):
+    session, saved, sent, _ = day
+    play_morning(session)
+    assert session.positions
+    session.paper_trading = False
+    session.on_quote({'symbol': FUT, 'ltp': 1200.0}, datetime.combine(TODAY, time(13)))
+    session.tick(datetime(2026, 12, 28, 15, 15))
+    session.universe = []  # would force REST exit polling in a trading session
+    session.poll_exits(datetime(2026, 12, 28, 15, 16))
+    assert session.positions and 'exits' not in saved and len(sent) == 1
 
 
 def test_an_open_trade_closes_before_expiry(day):

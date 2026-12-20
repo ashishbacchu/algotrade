@@ -38,9 +38,18 @@ def login(fresh=False):
     if _client is not None and not fresh:
         return _client
     env = load_env(REQUIRED_KEYS)
+    try:
+        with requests.Session() as http_session:
+            _client = _login(env, http_session)
+            return _client
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        raise RuntimeError('Kite login failed: request or response error') from None
+
+
+def _login(env, http_session):
+    """Password, TOTP and token exchange using one scoped HTTP session."""
     api_key = env['KITE_API_KEY']
 
-    http_session = requests.Session()
     url = http_session.get(url=f'https://kite.trade/connect/login?v=3&api_key={api_key}', timeout=TIMEOUT).url
 
     response = http_session.post(
@@ -49,8 +58,8 @@ def login(fresh=False):
         timeout=TIMEOUT,
     )
     resp_dict = json.loads(response.content)
-    if resp_dict.get('status') != 'success':
-        raise RuntimeError(f"Password step failed: {resp_dict.get('message')}")
+    if not isinstance(resp_dict, dict) or resp_dict.get('status') != 'success':
+        raise RuntimeError('Kite password step failed: check the login credentials')
 
     response = http_session.post(
         url='https://kite.zerodha.com/api/twofa',
@@ -61,7 +70,8 @@ def login(fresh=False):
         },
         timeout=TIMEOUT,
     )
-    if json.loads(response.content).get('status') != 'success':
+    resp_dict = json.loads(response.content)
+    if not isinstance(resp_dict, dict) or resp_dict.get('status') != 'success':
         raise RuntimeError('TOTP step failed: check KITE_TOTP_KEY and your system clock')
 
     request_token = _request_token(http_session, url + '&skip_session=true')
@@ -69,7 +79,6 @@ def login(fresh=False):
     kite = KiteConnect(api_key=api_key)
     data = kite.generate_session(request_token, api_secret=env['KITE_API_SECRET'])
     kite.set_access_token(data['access_token'])
-    _client = kite
     return kite
 
 

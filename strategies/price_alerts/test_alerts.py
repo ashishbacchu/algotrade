@@ -67,7 +67,11 @@ def test_watchlist_reads_rows_and_skips_paused_and_blank_ones(tmp_path):
 
 @pytest.mark.parametrize('row, error', [
     ('AAA,medium,100,110,90', "term must be 'short' or 'long'"),
-    ('AAA,short,abc,110,90', 'must be numbers'),
+    ('AAA,short,abc,110,90', 'must be finite positive numbers'),
+    ('AAA,short,0,110,90', 'must be finite positive numbers'),
+    ('AAA,short,nan,110,90', 'must be finite positive numbers'),
+    ('AAA,short,100,inf,90', 'must be finite positive numbers'),
+    ('AAA,short,100,110,-1', 'must be finite positive numbers'),
     ('AAA,short,100,,', 'fill in a target, a stop_loss, or both'),
     ('AAA,short,100,90,95', 'stop_loss 95 must be below target 90'),
 ])
@@ -167,7 +171,6 @@ def fake_world(monkeypatch, tmp_path):
     monkeypatch.setattr(run, 'DATA', tmp_path / 'data')
     monkeypatch.setattr(run, 'datetime', Clock)
     monkeypatch.setattr(sys, 'excepthook', sys.excepthook)  # start_run() replaces it; restore it after the test
-    monkeypatch.setattr(P, 'send_message', sent.append)
     monkeypatch.setattr(telegram, 'send_message', sent.append)
     from utils.brokers import kite
     monkeypatch.setattr(kite, 'holdings', lambda: FakeKite().holdings())
@@ -232,3 +235,17 @@ def test_a_telegram_failure_retries_the_alert_next_round(fake_world, monkeypatch
     fake_world({'AAA': [111], 'BBB': [205]})
     assert failures == [0]
     assert len(run.query('price_alerts', 'SELECT * FROM alerts')) == 1, 'sent on the second try, saved once'
+
+
+def test_startup_telegram_failure_does_not_stop_price_monitoring(fake_world, monkeypatch):
+    send = telegram.send_message
+
+    def flaky(text):
+        if text.startswith('✅'):
+            raise RuntimeError('temporary outage')
+        return send(text)
+
+    monkeypatch.setattr(telegram, 'send_message', flaky)
+    sent = fake_world({'AAA': [111], 'BBB': [205]})
+    assert sent[-1].startswith('📊')
+    assert len(run.query('price_alerts', 'SELECT * FROM alerts')) == 1

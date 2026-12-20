@@ -6,6 +6,7 @@ with # to pause it.
 """
 
 import csv
+import math
 
 COLUMNS = ['symbol', 'term', 'entry', 'target', 'stop_loss']
 
@@ -13,6 +14,8 @@ COLUMNS = ['symbol', 'term', 'entry', 'target', 'stop_loss']
 def number(text):
     """Parse a price, keeping whole numbers as int so messages show 1500, not 1500.0."""
     value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError('Prices must be finite and positive')
     return int(value) if value.is_integer() else value
 
 
@@ -38,7 +41,7 @@ def load_watchlist(path):
                 entry = number(row['entry'])
                 target, stop_loss = (number(row[c]) if (row[c] or '').strip() else None for c in ('target', 'stop_loss'))
             except (TypeError, ValueError):
-                raise ValueError(f'{where}: entry, target and stop_loss must be numbers (target or stop_loss may be blank)') from None
+                raise ValueError(f'{where}: entry, target and stop_loss must be finite positive numbers (target or stop_loss may be blank)') from None
             if target is None and stop_loss is None:
                 raise ValueError(f'{where}: fill in a target, a stop_loss, or both')
             if target is not None and stop_loss is not None and stop_loss >= target:

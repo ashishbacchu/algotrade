@@ -61,7 +61,7 @@ from strategies.price_alerts.watchlist import load_watchlist
 from utils.brokers.api import get_broker, holding_quantity, require
 from utils.core.run import query, start_run, try_record
 from utils.market_data import yahoo
-from utils.notifications.telegram import send_message, try_send
+from utils.notifications.telegram import try_send
 
 STRATEGY = 'price_alerts'  # names its folder in data/strategies/
 BROKER = 'kite'  # 'kite', 'dhan' or 'fyers': holdings and, if selected, prices
@@ -136,8 +136,7 @@ def main():
     require(broker, *(['holdings'] if INCLUDE_HOLDINGS else []), *(['quotes'] if PRICE_SOURCE == 'broker' else []))
     try_record(STRATEGY, run_id, 'runs', {'event': 'started'})
 
-    # Fails fast if Telegram isn't set up; the error is in this run's log file
-    send_message('✅ Price alerts started')
+    try_send('✅ Price alerts started')
     log.info('Watching %s every %ds until %s', WATCHLIST, CHECK_EVERY, MARKET_CLOSE.strftime('%H:%M'))
 
     watchlist = []

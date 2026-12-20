@@ -25,7 +25,9 @@ import signal
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 
 from utils.core.env import ROOT
 
@@ -99,20 +101,22 @@ def record(strategy, run_id, table, rows):
     table = _check_name(table)
     columns = list(dict.fromkeys(_check_name(c) for row in rows for c in row))  # every column, first-seen order
 
+    if not run_id or Path(run_id).name != run_id or '\\' in run_id or run_id in ('.', '..'):
+        raise ValueError('run_id must be a filename, not a path')
     path = folder(strategy) / f'{run_id}.db'
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path, timeout=30) as db:  # commits on success
-        db.execute(f'CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY)')
-        existing = {r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+    with closing(sqlite3.connect(path, timeout=30)) as db, db:  # close even on rollback
+        db.execute(f'CREATE TABLE IF NOT EXISTS "{table}" (id INTEGER PRIMARY KEY)')
+        existing = {r[1] for r in db.execute(f'PRAGMA table_info("{table}")')}
         for column in columns:
             if column not in existing:
-                db.execute(f'ALTER TABLE {table} ADD COLUMN {column}')
+                db.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}"')
         placeholders = ', '.join('?' for _ in columns)
+        names = ', '.join(f'"{column}"' for column in columns)
         db.executemany(
-            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",
+            f'INSERT INTO "{table}" ({names}) VALUES ({placeholders})',
             [[row.get(c) for c in columns] for row in rows],
         )
-    db.close()
 
 
 def try_record(strategy, run_id, table, rows):
@@ -120,7 +124,7 @@ def try_record(strategy, run_id, table, rows):
     try:
         record(strategy, run_id, table, rows)
         return True
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError) as e:
         log.warning('Could not save to %s (%s)', table, e)
         return False
 

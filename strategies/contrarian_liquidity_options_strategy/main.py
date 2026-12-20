@@ -14,6 +14,8 @@ traded F&O stocks (cash and futures books) and NIFTY futures through the Fyers l
    EXIT alert when the stock future reaches either. Open paper trades carry over to the next days. Our addition:
    a trade still open is closed at 15:15 on the last trading day before the option's expiry.
 
+Session logic lives in session.py; this file owns setup, scheduling and the feed loop.
+
 Differences from the PDF, because of the free Fyers data: 5 depth levels per side instead of 20, and only the
 stocks that fit the 100-symbol feed limit (FEED_SYMBOL_LIMIT). Depth messages carry no exchange time, so they are
 stamped on arrival. Treat results as a test of the idea, not of the PDF's calibration.
@@ -33,6 +35,7 @@ Run it from the project root (it logs in to Fyers itself):
     .venv/bin/python strategies/contrarian_liquidity_options_strategy/main.py
     .venv/bin/python strategies/contrarian_liquidity_options_strategy/main.py --check
 --check connects for CHECK_SECONDS, reports what the feed sent, and exits: use it to test the setup any time.
+It records feed observations but does not scan for trades, close positions or send paper trade alerts.
 
 On the server, a cron job like this starts it at 09:05 IST on weekdays (setup takes about 2 minutes) and the script
 stops by itself at 15:30:
@@ -42,24 +45,15 @@ stops by itself at 15:30:
 import argparse
 import logging
 import queue
-import time
 from datetime import date, datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
 
 import pandas as pd
 
-from strategies.contrarian_liquidity_options_strategy.recorder import Recorder, minute_of, thresholds
-from strategies.contrarian_liquidity_options_strategy.scan import scan
-from strategies.contrarian_liquidity_options_strategy.trades import (
-    choose_option,
-    entry_text,
-    exit_reason,
-    exit_text,
-    expiry_warning_text,
-    last_trading_day_before,
-    open_position,
-)
+from strategies.contrarian_liquidity_options_strategy.recorder import minute_of, thresholds
+from strategies.contrarian_liquidity_options_strategy.session import Session
+from strategies.contrarian_liquidity_options_strategy.trades import is_trading_day
 from strategies.contrarian_liquidity_options_strategy.universe import (
     fits,
     index_future,
@@ -70,7 +64,7 @@ from strategies.contrarian_liquidity_options_strategy.universe import (
 )
 from utils.brokers.api import get_broker, require
 from utils.core.run import query, start_run, try_record
-from utils.notifications.telegram import send_message, try_send
+from utils.notifications.telegram import try_send
 
 BROKER = 'fyers'  # currently the only implemented normalized depth-feed / derivatives-master adapter
 INDEX = 'NIFTY'
@@ -152,170 +146,11 @@ def rule_parameters():
             "session_minutes": (MARKET_CLOSE.hour * 60 + MARKET_CLOSE.minute) - (MARKET_OPEN.hour * 60 + MARKET_OPEN.minute)}
 
 
-def is_trading_day(day):
-    """Weekdays. NSE holidays are not known here: on a holiday the feed is quiet and nothing happens."""
-    return day.weekday() < 5
-
-
-class Session:
-    """One day's run: feed messages in, rows and alerts out. save(table, rows), send(text) and last_price(symbol)
-    are passed in, so a whole day can be replayed offline in tests."""
-
-    def __init__(self, universe, index_symbol, master, large_size, mean_volume, excluded, positions, picked_today,
-                 today, save, send, last_price, consumed=(), p=None):
-        self.p = rule_parameters() if p is None else p
-        instruments = {s[venue]: (s['stock'], venue) for s in universe for venue in ('spot', 'fut')}
-        instruments[index_symbol] = (INDEX, 'fut')
-        self.recorder = Recorder(instruments, large_size, bucket_base=BUCKET, book_every=BOOK_EVERY)
-        self.universe, self.master, self.today = universe, master, today
-        self.mean_volume, self.excluded = mean_volume, excluded
-        self.positions = {p['position_id']: p for p in positions}  # open paper trades, from any day
-        self.picked = picked_today
-        self.consumed = set(consumed)
-        self.save, self.send, self.last_price = save, send, last_price
-        self.last_minute = None
-        self.formed = 0
-        self.warned = set()
-
-    # ---- messages
-
-    def on_depth(self, msg, now):
-        self.recorder.on_depth(msg, now)
-
-    def on_quote(self, msg, now):
-        self.recorder.on_quote(msg, now)
-        if msg.get('ltp'):
-            self.check_exits(msg['symbol'], msg['ltp'], now)
-
-    def check_exits(self, future, price, now):
-        for position in [p for p in self.positions.values() if p['future'] == future]:
-            reason = exit_reason(position, price)
-            if reason:
-                self.close(position, reason, price, now)
-
-    # ---- once a minute
-
-    def tick(self, now):
-        minute = minute_of(now)
-        if minute == self.last_minute:
-            return
-        self.last_minute = minute
-        for table, rows in self.recorder.flush(now).items():
-            if rows:
-                self.save(table, rows)
-        if (minute.hour * 60 + minute.minute) % HIST_EVERY == 0:
-            self.save('size_hist', self.recorder.histogram_rows(now))
-        if minute.minute % SCAN_EVERY_MINUTES == 0 and SCAN_START <= minute.time() <= SCAN_END and self.recorder.large_size:
-            self.scan(minute)
-        self.expiry_exits(now)
-
-    def scan(self, scan_time):
-        formed, eligible = scan(self.recorder, self.universe, scan_time, self.consumed, self.excluded, self.mean_volume, p=self.p)
-        self.formed += len(formed)
-        for s, record, why in formed:
-            log.info('%s record %s %s, strength %.1f: %s', s['stock'], record.pressure, record.direction,
-                     record.strength, why or 'eligible')
-            self.save('records', {
-                'stock': s['stock'], 'scan_time': f'{scan_time:%H:%M}', 'pressure': record.pressure,
-                'direction': record.direction, 'tau': f'{record.tau:%H:%M}', 'strength': round(record.strength, 1),
-                'r_sig': record.r_sig, 'nsn': record.nsn, 'ret_dom_pct': round(record.ret_dom_pct, 2),
-                'why_not': why,
-            })
-        if self.picked or scan_time.time() > DECISION_END:
-            return
-        for s, record in eligible:
-            if self.publish(s, record, scan_time):
-                return
-
-    def publish(self, s, record, now):
-        """The option creation guards (5.2) and the paper entry; False to try the next eligible record."""
-        if any(p['stock'] == s['stock'] for p in self.positions.values()):
-            return False  # an open option on this underlying already
-        cash = self.recorder.quotes.get(s['spot'], {}).get('ltp')
-        option = choose_option(self.master, s['stock'], record.direction, cash, self.today, p=self.p) if cash else None
-        if option is None:
-            log.warning('%s: no option to name (cash price %s)', s['stock'], cash)
-            return False
-        future = self.barrier_future(s, option['expiry'])
-        fut_price = self.recorder.quotes.get(future, {}).get('ltp') if future == s['fut'] else None
-        try:
-            fut_price = fut_price or self.last_price(future)
-            premium = self.last_price(option['symbol'])
-        except Exception as e:
-            log.warning('%s: quote failed (%s)', s['stock'], e)
-            return False
-        if not premium or not fut_price:
-            return False
-        position = open_position(s['stock'], record, option, premium, future, fut_price, now, p=self.p)
-        self.positions[position['position_id']] = position
-        self.picked = True
-        self.save('positions', position)
-        self.send(entry_text(position, record, option))
-        return True
-
-    def barrier_future(self, s, option_expiry):
-        """The stock future the exit watches: the nearest one that lives at least as long as the option."""
-        rows = self.master[(self.master['instrument_type'] == 13) & (self.master['underlying'] == s['stock'])]
-        lasting = sorted((e, sym) for e, sym in zip(rows['expiry'], rows['symbol'], strict=True)
-                         if datetime.fromtimestamp(int(e)).date() >= option_expiry)
-        return lasting[0][1] if lasting else s['fut']
-
-    def poll_exits(self, now):
-        """Futures not on the feed (a barrier future of a later month) are checked by quote once a minute."""
-        watched = {s['fut'] for s in self.universe}
-        for future in {p['future'] for p in self.positions.values()} - watched:
-            try:
-                price = self.last_price(future)
-            except Exception as e:
-                log.warning('%s quote failed (%s)', future, e)
-                continue
-            if price:
-                self.check_exits(future, price, now)
-
-    def expiry_exits(self, now):
-        for position in list(self.positions.values()):
-            expiry = date.fromisoformat(position['expiry'])
-            exit_day = last_trading_day_before(expiry, is_trading_day)
-            if now.date() > exit_day or (now.date() == exit_day and now.time() >= EXPIRY_EXIT):
-                self.close(position, 'expiry', None, now)
-            elif now.date() == last_trading_day_before(exit_day, is_trading_day) and position['position_id'] not in self.warned:
-                self.warned.add(position['position_id'])
-                self.send(expiry_warning_text(position, exit_day, expiry_exit=EXPIRY_EXIT))
-
-    def close(self, position, reason, fut_price, now):
-        try:
-            premium = self.last_price(position['option'])
-        except Exception as e:
-            log.warning('%s premium unavailable (%s)', position['option'], e)
-            premium = None
-        self.positions.pop(position['position_id'], None)
-        self.save('exits', {'position_id': position['position_id'], 'reason': reason, 'future_price': fut_price,
-                            'exit_premium': premium, 'exit_time': f'{now:%Y-%m-%d %H:%M:%S}'})
-        if premium is None:
-            self.send(f"⚠️ PAPER EXIT {position['stock']} {position['type']} ({reason}): premium unavailable, "
-                      f"P&L not computed.")
-        else:
-            self.send(exit_text(position, reason, fut_price, premium))
-
-    def finish(self, now, reason):
-        for table, rows in self.recorder.flush(now + timedelta(minutes=1)).items():
-            if rows:
-                self.save(table, rows)
-        self.save('size_hist', self.recorder.histogram_rows(now))
-        counts = self.recorder.counts
-        ready = len(self.recorder.large_size)
-        books = 2 * len(self.universe) * 2 + 2  # (spot, fut) x (bid, ask) per stock, plus NIFTY's two sides
-        large = sum(len(v) for v in self.recorder.large.values())
-        open_lines = [f"{p['stock']} {p['strike']:g} {p['type']} (from {p['entry_time'][:10]})" for p in self.positions.values()]
-        return '\n'.join([
-            f"📊 Contrarian options (paper): {reason} ({now:%d %b %H:%M})",
-            f"Watched {len(self.universe)} stocks + NIFTY futures. Feed: {counts['depth']:,} depth and "
-            f"{counts['quote']:,} quote messages.",
-            f"Large-order thresholds ready for {ready} of {books} book sides"
-            + ('' if ready else ' (still learning: recording only)') + f"; {large:,} large-order minutes recorded.",
-            f"Records formed today: {self.formed}. Pick: {'yes' if self.picked else 'none'}.",
-            'Open paper trades: ' + (', '.join(open_lines) or 'none'),
-        ])
+def session_settings():
+    """Runtime settings for a session; no second set of defaults in the session module."""
+    return {name: globals()[name] for name in (
+        'SCAN_START', 'SCAN_END', 'SCAN_EVERY_MINUTES', 'HIST_EVERY', 'EXPIRY_EXIT', 'BUCKET', 'BOOK_EVERY',
+    )}
 
 
 # ---------------------------------------------------------------- setup
@@ -359,7 +194,7 @@ def todays(table, today, column='time'):
     return [r for r in query(STRATEGY, f'SELECT * FROM {table}') if str(r.get(column, '')).startswith(f'{today}')]
 
 
-def build_session(run_id, today, broker=None):
+def build_session(run_id, today, broker=None, *, paper_trading=True):
     broker = broker or get_broker(BROKER)
     require(broker, 'candles', 'quotes', 'symbol_master', 'live_feed')
     master = broker.symbol_master('NSE_FO')
@@ -382,6 +217,8 @@ def build_session(run_id, today, broker=None):
         universe, index_symbol, master, large_order_sizes(today), mean_daily_volumes(universe, today, broker), excluded,
         positions, picked_today=any(p['entry_time'].startswith(f'{today}') for p in query(STRATEGY, 'SELECT * FROM positions')),
         today=today, save=save, send=try_send, last_price=last_price,
+        p=rule_parameters(), runtime=session_settings(),
+        paper_trading=paper_trading,
         consumed={r['stock'] for r in query(STRATEGY, 'SELECT stock, scan_time FROM records') if r['run_id'][:10] == f'{today}'},
     )
     session.recorder.load(todays('large_orders', today), todays('book', today), todays('volume', today), parse_time)
@@ -399,7 +236,7 @@ def main():
     broker = get_broker(BROKER)
     require(broker, 'candles', 'quotes', 'symbol_master', 'live_feed')
     broker.login()
-    session, (depth_symbols, quote_symbols) = build_session(run_id, today, broker)
+    session, (depth_symbols, quote_symbols) = build_session(run_id, today, broker, paper_trading=not args.check)
     messages, errors = queue.Queue(), []
     feed = broker.live_feed(depth_symbols, quote_symbols, lambda m: messages.put(('depth', m)),
                            lambda m: messages.put(('quote', m)), lambda e: errors.append(e) or log.warning('Feed: %s', e))
@@ -407,8 +244,8 @@ def main():
     log.info('Watching %d stocks (%d feed symbols); thresholds for %d book sides', len(session.universe),
              len(set(depth_symbols) | set(quote_symbols)), ready)
     if not args.check:
-        send_message(f"✅ Contrarian options (paper) started: {len(session.universe)} stocks, "
-                     + (f'{ready} book sides ready' if ready else 'recording only (learning large-order sizes)'))
+        try_send(f"✅ Contrarian options (paper) started: {len(session.universe)} stocks, "
+                 + (f'{ready} book sides ready' if ready else 'recording only (learning large-order sizes)'))
 
     stop_at = datetime.now() + timedelta(seconds=CHECK_SECONDS) if args.check else datetime.combine(today, MARKET_CLOSE)
     reason = 'closed for the day'

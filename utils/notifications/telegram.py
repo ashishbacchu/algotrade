@@ -22,13 +22,15 @@ def _call(method, token, http_timeout=10, **params):
     Errors are re-raised without the request URL, because the URL contains the bot token.
     """
     try:
-        response = requests.post(f'https://api.telegram.org/bot{token}/{method}', data=params, timeout=http_timeout)
+        response = requests.post(f'https://api.telegram.org/bot{token}/{method}', data=params,
+                                 timeout=http_timeout, allow_redirects=False)
+        response.raise_for_status()
         body = response.json()
     except (requests.RequestException, ValueError) as e:
         raise RuntimeError(f'Telegram {method} failed: {type(e).__name__}') from None
 
-    if not body.get('ok'):
-        raise RuntimeError(f"Telegram {method} failed: {body.get('description')}")
+    if not isinstance(body, dict) or not body.get('ok') or 'result' not in body:
+        raise RuntimeError(f'Telegram {method} failed: invalid or rejected response')
     return body['result']
 
 
@@ -44,8 +46,8 @@ def try_send(text):
     try:
         send_message(text[:MAX_LENGTH])
         return True
-    except RuntimeError as e:
-        log.warning('%s; message not sent', e)
+    except (RuntimeError, OSError, ValueError) as e:
+        log.warning('Telegram message not sent (%s)', type(e).__name__)
         return False
 
 

@@ -75,12 +75,41 @@ def test_old_logs_are_deleted_and_databases_kept(data):
     assert not (folder / '2026-01-01_09-10-00.log').exists() and (folder / '2026-01-01_09-10-00.db').exists()
 
 
-def test_try_record_never_raises(data, monkeypatch):
+@pytest.mark.parametrize('error', [sqlite3.OperationalError('disk I/O error'), PermissionError('read only')])
+def test_try_record_never_raises(data, monkeypatch, error):
     def broken(*args):
-        raise sqlite3.OperationalError('disk I/O error')
+        raise error
 
     monkeypatch.setattr(run, 'record', broken)
     assert run.try_record('demo', 'x', 'prices', {'a': 1}) is False
+
+
+@pytest.mark.parametrize('run_id', ['../outside', '/tmp/outside', 'a/b', 'a\\b', '..', ''])
+def test_run_id_cannot_escape_the_strategy_folder(data, run_id):
+    with pytest.raises(ValueError, match='run_id'):
+        run.record('demo', run_id, 'prices', {'price': 1})
+
+
+def test_sql_keywords_work_as_table_and_column_names(data):
+    run.record('demo', 'test', 'order', {'select': 3})
+    assert run.query('demo', 'SELECT "select" FROM "order"') == [{'run_id': 'test', 'select': 3}]
+
+
+def test_failed_write_closes_connection_and_rolls_back(data, monkeypatch):
+    connections = []
+    connect = sqlite3.connect
+
+    def opened(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        connections.append(db)
+        return db
+
+    monkeypatch.setattr(run.sqlite3, 'connect', opened)
+    with pytest.raises(sqlite3.ProgrammingError):
+        run.record('demo', 'test', 'prices', [{'value': 1}, {'value': object()}])
+    with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+        connections[0].execute('SELECT 1')
+    assert run.query('demo', 'SELECT * FROM prices') == []
 
 
 def test_a_stop_request_becomes_ctrl_c(monkeypatch):

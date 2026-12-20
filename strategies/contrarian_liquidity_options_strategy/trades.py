@@ -24,6 +24,11 @@ from strategies.contrarian_liquidity_options_strategy.universe import option_con
 
 
 
+def is_trading_day(day):
+    """Weekdays only; an exchange holiday calendar is not available yet."""
+    return day.weekday() < 5
+
+
 def choose_option(master, stock, direction, cash_price, today, p=None):
     """The option to name: {'type', 'expiry', 'strike', 'symbol', 'lot', 'otm_strike', 'otm_symbol'}, or None."""
     p = parameters(p)

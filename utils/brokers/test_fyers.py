@@ -3,7 +3,23 @@
 Run: .venv/bin/python -m pytest utils -q
 """
 
+import json
+from datetime import date, timedelta
+
+import pytest
+
 from utils.brokers import fyers
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    monkeypatch.setattr(fyers, 'FOLDER', tmp_path)
+    monkeypatch.setattr(fyers, 'TOKEN_FILE', tmp_path / 'token.json')
+    monkeypatch.setattr(fyers, '_client', None)
+    monkeypatch.setattr(fyers, '_client_key', None)
+    monkeypatch.setattr(fyers, '_socket_token', None)
+    monkeypatch.setattr(fyers.requests.sessions.Session, 'request',
+                        lambda *a, **k: pytest.fail('Tests must not contact Fyers'))
 
 
 def test_depth_message_lists_levels_best_first():
@@ -51,3 +67,56 @@ def test_live_feed_routes_messages_and_reports_errors(monkeypatch):
     made['on_message']({'type': 'sub', 's': 'ok'})  # an acknowledgement: ignored
     assert [m['symbol'] for m in depth] == ['A'] and [m['symbol'] for m in quotes] == ['B']
     assert errors == [{'type': 'msg', 'code': 51001, 'message': 'symbol limit'}]
+
+
+@pytest.mark.parametrize('cache', [None, [], {}, {'date': date.today().isoformat(), 'client_id': 'test-100'},
+    {'date': date.today().isoformat(), 'client_id': 'test-100', 'token': 2},
+    {'date': date.today().isoformat(), 'client_id': 'other-100', 'token': 'old'},
+])
+def test_invalid_token_cache_is_replaced(monkeypatch, cache):
+    fyers.TOKEN_FILE.write_text(json.dumps(cache))
+    monkeypatch.setattr(fyers, 'load_env', lambda keys: {'FYERS_CLIENT_ID': 'test-100'})
+    monkeypatch.setattr(fyers, '_new_token', lambda: 'new')
+    monkeypatch.setattr(fyers, '_client_for', lambda client_id, token: (client_id, token))
+    assert fyers.login() == ('test-100', 'new')
+    assert fyers.TOKEN_FILE.stat().st_mode & 0o777 == 0o600
+
+
+def test_client_reused_today_but_renewed_after_date_rollover(monkeypatch):
+    today = [date(2026, 12, 14)]
+
+    class Clock(date):
+        @classmethod
+        def today(cls):
+            return today[0]
+
+    tokens = iter(['one', 'two', 'three'])
+    monkeypatch.setattr(fyers, 'date', Clock)
+    monkeypatch.setattr(fyers, 'load_env', lambda keys: {'FYERS_CLIENT_ID': 'test-100'})
+    monkeypatch.setattr(fyers, '_new_token', lambda: next(tokens))
+    monkeypatch.setattr(fyers, '_client_for', lambda *args: object())
+    first = fyers.login()
+    assert fyers.login() is first
+    today[0] += timedelta(days=1)
+    second = fyers.login()
+    assert second is not first and fyers._socket_token == 'test-100:two'
+    assert fyers.login(fresh=True) is not second
+    assert fyers._socket_token == 'test-100:three'
+
+
+def test_login_errors_suppress_private_request_details():
+    class Session:
+        def post(self, *args, **kwargs):
+            assert kwargs['allow_redirects'] is False
+            raise fyers.requests.ConnectionError('private token in request')
+
+    with pytest.raises(RuntimeError) as error:
+        fyers._post(Session(), 'https://example.invalid', {}, 'PIN')
+    assert error.value.__suppress_context__
+    assert 'private token' not in str(error.value)
+
+
+@pytest.mark.parametrize('segment', ['../outside', '*', 'NSE_FO/../../outside', ''])
+def test_symbol_master_rejects_paths_and_globs(segment):
+    with pytest.raises(ValueError, match='segment'):
+        fyers.symbol_master(segment)

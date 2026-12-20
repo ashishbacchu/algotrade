@@ -23,6 +23,6 @@ def candles(symbol, interval='5m', period='60d', exchange='NSE'):
     df = yf.Ticker(ticker).history(interval=interval, period=period, auto_adjust=False)
     if df.empty:
         return df
-    df = df.reset_index().rename(columns=str.lower).rename(columns={'datetime': 'time'})
+    df = df.reset_index().rename(columns=str.lower).rename(columns={'datetime': 'time', 'date': 'time'})
     df['time'] = df['time'].dt.tz_convert('Asia/Kolkata').dt.tz_localize(None)
     return df[['time', 'open', 'high', 'low', 'close', 'volume']]

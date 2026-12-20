@@ -19,9 +19,8 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from strategies.orb_alerts.indicators import atr, vwap
 from strategies.orb_alerts import main as settings
-from strategies.orb_alerts.rules import apply_daily_limits, follow
+from strategies.orb_alerts.rules import apply_daily_limits, prepare_candles, trade_for_day
 from utils.brokers.api import get_broker
 from utils.core.run import record, start_run
 from utils.market_data import yahoo
@@ -50,51 +49,34 @@ def nifty_above_open(nifty):
 
 def simulate_symbol(symbol, df, nifty_ok):
     """Every trade the rules would take on this stock, one per day at most, ignoring portfolio limits."""
-    df = df.sort_values('time').reset_index(drop=True)
-    df['vwap'] = vwap(df)
-    df['atr'] = atr(df, settings.ATR_BARS)
+    df = prepare_candles(df, p=settings.rule_settings())
     trades, opening_volumes = [], []
 
     for _, g in df.groupby(df['time'].dt.date):
         g = g.reset_index(drop=True)
         if len(g) <= settings.OPENING_BARS + 1 or g['time'].iloc[0].time() != settings.MARKET_OPEN:
             continue  # missing or partial day
-        range_high = g['high'].iloc[:settings.OPENING_BARS].max()
-        range_low = g['low'].iloc[:settings.OPENING_BARS].min()
         opening_volume = g['volume'].iloc[:settings.OPENING_BARS].sum()
         history = opening_volumes[-settings.RELVOL_DAYS:]
         opening_volumes.append(opening_volume)
         if len(history) < settings.RELVOL_MIN_HISTORY or not sum(history):
             continue
         relvol = opening_volume / (sum(history) / len(history))
-        if relvol < settings.RELVOL_MIN:
-            continue
-
-        for i in range(settings.OPENING_BARS, len(g) - 1):
-            bar, nxt = g.iloc[i], g.iloc[i + 1]
-            if nxt['time'].time() > settings.LAST_ENTRY:
-                break
-            if not (bar['close'] > range_high and bar['close'] > bar['vwap'] and nifty_ok.get(bar['time'], False)):
-                continue
-            trade = _manage(symbol, g, i, range_high, range_low, relvol)
-            if trade:
-                trades.append(trade)
-            break  # one trade per stock per day
+        trade = trade_for_day(symbol, g, relvol, nifty_ok, p=settings.rule_settings())
+        if trade:
+            trades.append(result_row(trade))
     return trades
 
 
-def _manage(symbol, g, i, range_high, range_low, relvol):
-    """The rules' trade from signal candle i (rules.follow, to the end of the day) as a row of results, or None."""
-    t = follow(symbol, g, i, range_high, range_low, relvol, p=settings.rule_settings())
-    if t is None:
-        return None
+def result_row(t):
+    """A completed paper trade as a compact backtest result, without changing its fills."""
     bought = t['qty'] * t['entry']
     sold = sum(q * px for q, px, _, _ in t['fills'])
     return {
-        'symbol': symbol, 'day': t['day'],
+        'symbol': t['symbol'], 'day': t['day'],
         'entry_time': t['entry_time'], 'exit_time': t['exit_time'],
         'entry': round(t['entry'], 2), 'stop': round(t['stop'], 2), 'target': round(t['target'], 2), 'qty': t['qty'],
-        'relvol': round(relvol, 2), 'exit_reason': ('target, then ' if len(t['fills']) > 1 else '') + t['fills'][-1][3],
+        'relvol': round(t['relvol'], 2), 'exit_reason': ('target, then ' if len(t['fills']) > 1 else '') + t['fills'][-1][3],
         'gross': round(sold - bought, 2), 'charges': round(t['charges'], 2), 'net': round(t['net'], 2),
         'r': round(t['net'] / (t['qty'] * (t['entry'] - t['stop'])), 3),
     }

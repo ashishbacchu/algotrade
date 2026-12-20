@@ -31,6 +31,11 @@ requirements.txt           # exact versions of everything in .venv, rewritten on
 
 Strategies now: `price_alerts` (Telegram alerts at watchlist levels), `orb_alerts` (opening range breakout paper alerts, plus `backtest.py`; not deployed since its cron job was removed), and `contrarian_liquidity_options_strategy` (paper only: records order books through the free Fyers feed and sends Telegram alerts for the PDF's option pick and its exit; deployed: cron starts it at 09:05 on weekdays; see its docstring for the 5-level / 49-stock limits of free data).
 
+The contrarian entry point owns setup and the feed loop; `session.py` owns the replayable paper session,
+with scheduling values supplied by the entry point. Its `--check` mode records feed observations without
+creating or closing paper positions. ORB live alerts and backtests share `rules.prepare_candles()` and
+`rules.trade_for_day()`; keep entry decisions in that shared replay instead of copying them into a runner.
+
 Keep the project this small:
 - Don't add top-level folders or files (docs/, logs/, scripts/, more READMEs or config files). New code goes in a place from the layout above; explanations go in docstrings or this file.
 - `utils/` holds infrastructure only: credentials, broker logins and their data, price sources, Telegram, trading costs, and run logs and data. A strategy's own logic (signals, indicators, levels, watchlists, message texts, summaries) goes in that strategy's folder. If a second strategy needs the same logic, ask before moving it to `utils/`.
@@ -94,6 +99,7 @@ This code can trade a live account with real money.
 
 - Broker APIs return empty lists when there's nothing to show (no positions today, no holdings). `pd.DataFrame([])` has no columns, so check `df.empty` before selecting columns.
 - Kite and Dhan access tokens expire daily. Broker `login(fresh=True)` bypasses the cached client; Dhan uses PIN/TOTP and saves its daily token privately in data/historical/dhan/. Data access still requires an active plan.
+- Cached Dhan and Fyers clients are rechecked against the on-disk token on every `login()` call. Keep error responses and chained HTTP exceptions out of authentication and Telegram errors: they may contain credentials.
 - The Kite API app is on the free Personal plan: `ltp`, `quote`, `ohlc` and historical data raise `PermissionException: Insufficient permission`. Holdings, positions and orders work, and `holdings()` includes a live `last_price`.
 - Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.brokers.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.
 - Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` and `strategies` instead.
