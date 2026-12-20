@@ -11,13 +11,38 @@ from datetime import datetime, timedelta
 import pytest
 
 from strategies.price_alerts import alerts as A
-from strategies.price_alerts import price_alerts as P
+from strategies.price_alerts import main as P
 from strategies.price_alerts import watchlist as W
 from utils.core import run
 from utils.notifications import telegram
 
 HEADER = 'symbol,term,entry,target,stop_loss\n'
 STOCK = {'symbol': 'AAA', 'term': 'short', 'entry': 100, 'target': 110, 'stop_loss': 90}
+
+
+@pytest.mark.parametrize('name', ['kite', 'dhan', 'fyers'])
+def test_broker_setting_selects_price_and_holdings(name, monkeypatch):
+    from utils.brokers.api import get_broker
+    broker = get_broker(name)
+    seen = []
+    monkeypatch.setattr(P, 'BROKER', name)
+    monkeypatch.setattr(P, 'PRICE_SOURCE', 'broker')
+    def quotes(names):
+        seen.extend(names)
+        return {names[0]: {'lp': 123}}
+    monkeypatch.setattr(broker, 'quotes', quotes)
+    monkeypatch.setattr(broker, 'holdings', lambda: [])
+    monkeypatch.setattr(P, 'try_record', lambda *args: True)
+    assert P.get_price('AAA') == 123
+    assert seen == [broker.symbol('AAA', exchange=P.EXCHANGE)]
+    assert P.holdings_section('test') == 'No holdings'
+
+
+def test_missing_holdings_prices_are_not_reported_as_zero():
+    from utils.brokers.api import _holding
+    text = A.holdings_summary([_holding('AAA', 5, 100)])
+    assert 'valuation unavailable' in text and 'live price unavailable' in text
+    assert 'P&L' not in text
 
 
 def csv_file(tmp_path, rows):
@@ -29,7 +54,7 @@ def csv_file(tmp_path, rows):
 # ---------------------------------------------------------------- watchlist
 
 def test_the_real_watchlist_loads():
-    assert W.load_watchlist(W.WATCHLIST), 'watchlist.csv, which the server watches, must load'
+    assert W.load_watchlist(P.WATCHLIST), 'watchlist.csv, which the server watches, must load'
 
 
 def test_watchlist_reads_rows_and_skips_paused_and_blank_ones(tmp_path):
@@ -144,7 +169,8 @@ def fake_world(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'excepthook', sys.excepthook)  # start_run() replaces it; restore it after the test
     monkeypatch.setattr(P, 'send_message', sent.append)
     monkeypatch.setattr(telegram, 'send_message', sent.append)
-    monkeypatch.setattr(P, 'kite_login', FakeKite)
+    from utils.brokers import kite
+    monkeypatch.setattr(kite, 'holdings', lambda: FakeKite().holdings())
     monkeypatch.setattr(P, 'CHECK_EVERY', 0)
     monkeypatch.setattr(P, 'WATCHLIST', csv_file(tmp_path, 'AAA,short,100,110,90\nBBB,long,200,210,\n#CCC,short,1,2,0\n'))
 

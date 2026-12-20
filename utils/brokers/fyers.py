@@ -53,6 +53,26 @@ _socket_token = None  # "APPID-100:token", what the websocket authenticates with
 _last_request = 0.0
 
 
+CAPABILITIES = frozenset({'holdings', 'quotes', 'candles', 'symbol_master', 'live_feed'})
+
+
+def symbol(name, exchange='NSE'):
+    """Cash ticker or NIFTY index in Fyers notation."""
+    if ':' in name:
+        return name
+    return f'{exchange}:NIFTY50-INDEX' if name == 'NIFTY' else f'{exchange}:{name}-EQ'
+
+
+def holdings():
+    """Normalized holdings, including unsettled shares in the reported quantity."""
+    from utils.brokers.api import _holding
+    response = login().holdings()
+    if response.get('s') != 'ok':
+        raise RuntimeError('Fyers holdings request failed')
+    return [_holding(h['symbol'].split(':', 1)[-1].removesuffix('-EQ'), h['quantity'],
+                     h['costPrice'], h.get('ltp')) for h in response.get('holdings', [])]
+
+
 def _encode(value):
     return base64.b64encode(value.encode("ascii")).decode("ascii")
 

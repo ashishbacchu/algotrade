@@ -1,6 +1,6 @@
 """Backtest of the ORB rules (rules.py) over many days of 5-minute candles.
 
-The rules and their parameters are in rules.py, shared with the live alerts (orb_alerts.py).
+Parameters and broker selection are in main.py; rules.py is shared with paper alerts.
 
 Known biases: today's Nifty 100 members are used for the whole period (stocks that left the index are
 missing), and fills assume the next candle's open is available at that price.
@@ -20,22 +20,9 @@ from datetime import date, timedelta
 import pandas as pd
 
 from strategies.orb_alerts.indicators import atr, vwap
-from strategies.orb_alerts.rules import (
-    ATR_BARS,
-    CAPITAL,
-    LAST_ENTRY,
-    MARKET_OPEN,
-    OPENING_BARS,
-    RELVOL_DAYS,
-    RELVOL_MIN,
-    RELVOL_MIN_HISTORY,
-    RISK_PER_TRADE,
-    SLIPPAGE,
-    UNIVERSE,
-    apply_daily_limits,
-    follow,
-)
-from utils.brokers import fyers
+from strategies.orb_alerts import main as settings
+from strategies.orb_alerts.rules import apply_daily_limits, follow
+from utils.brokers.api import get_broker
 from utils.core.run import record, start_run
 from utils.market_data import yahoo
 
@@ -46,10 +33,13 @@ log = logging.getLogger(STRATEGY)
 
 def load(symbol, source, start, end):
     """5-minute candles for an NSE stock, or for the Nifty 50 index when symbol is 'NIFTY'."""
-    if source == 'fyers':
-        name = 'NSE:NIFTY50-INDEX' if symbol == 'NIFTY' else f'NSE:{symbol}-EQ'
-        return fyers.candles(name, '5', start, end)
-    return yahoo.candles('^NSEI' if symbol == 'NIFTY' else symbol)
+    if source == 'yahoo':
+        df = yahoo.candles('^NSEI' if symbol == 'NIFTY' else symbol, interval=f'{settings.RESOLUTION}m')
+        if df.empty:
+            return df
+        return df[(df['time'].dt.date >= start) & (df['time'].dt.date <= end)]
+    broker = get_broker(source)
+    return broker.candles(broker.symbol(symbol), settings.RESOLUTION, start, end)
 
 
 def nifty_above_open(nifty):
@@ -62,27 +52,27 @@ def simulate_symbol(symbol, df, nifty_ok):
     """Every trade the rules would take on this stock, one per day at most, ignoring portfolio limits."""
     df = df.sort_values('time').reset_index(drop=True)
     df['vwap'] = vwap(df)
-    df['atr'] = atr(df, ATR_BARS)
+    df['atr'] = atr(df, settings.ATR_BARS)
     trades, opening_volumes = [], []
 
     for _, g in df.groupby(df['time'].dt.date):
         g = g.reset_index(drop=True)
-        if len(g) <= OPENING_BARS + 1 or g['time'].iloc[0].time() != MARKET_OPEN:
+        if len(g) <= settings.OPENING_BARS + 1 or g['time'].iloc[0].time() != settings.MARKET_OPEN:
             continue  # missing or partial day
-        range_high = g['high'].iloc[:OPENING_BARS].max()
-        range_low = g['low'].iloc[:OPENING_BARS].min()
-        opening_volume = g['volume'].iloc[:OPENING_BARS].sum()
-        history = opening_volumes[-RELVOL_DAYS:]
+        range_high = g['high'].iloc[:settings.OPENING_BARS].max()
+        range_low = g['low'].iloc[:settings.OPENING_BARS].min()
+        opening_volume = g['volume'].iloc[:settings.OPENING_BARS].sum()
+        history = opening_volumes[-settings.RELVOL_DAYS:]
         opening_volumes.append(opening_volume)
-        if len(history) < RELVOL_MIN_HISTORY or not sum(history):
+        if len(history) < settings.RELVOL_MIN_HISTORY or not sum(history):
             continue
         relvol = opening_volume / (sum(history) / len(history))
-        if relvol < RELVOL_MIN:
+        if relvol < settings.RELVOL_MIN:
             continue
 
-        for i in range(OPENING_BARS, len(g) - 1):
+        for i in range(settings.OPENING_BARS, len(g) - 1):
             bar, nxt = g.iloc[i], g.iloc[i + 1]
-            if nxt['time'].time() > LAST_ENTRY:
+            if nxt['time'].time() > settings.LAST_ENTRY:
                 break
             if not (bar['close'] > range_high and bar['close'] > bar['vwap'] and nifty_ok.get(bar['time'], False)):
                 continue
@@ -95,7 +85,7 @@ def simulate_symbol(symbol, df, nifty_ok):
 
 def _manage(symbol, g, i, range_high, range_low, relvol):
     """The rules' trade from signal candle i (rules.follow, to the end of the day) as a row of results, or None."""
-    t = follow(symbol, g, i, range_high, range_low, relvol)
+    t = follow(symbol, g, i, range_high, range_low, relvol, p=settings.rule_settings())
     if t is None:
         return None
     bought = t['qty'] * t['entry']
@@ -124,29 +114,29 @@ def summary(trades, label):
         f"{label}: {len(df)} trades on {days} days ({df['day'].min()} to {df['day'].max()})",
         f"  win rate {len(wins) / len(df):.0%} | avg win {wins['r'].mean() if len(wins) else 0:+.2f}R | "
         f"avg loss {losses['r'].mean() if len(losses) else 0:+.2f}R | expectancy {df['r'].mean():+.3f}R per trade",
-        f"  net P&L ₹{df['net'].sum():+,.0f} ({df['net'].sum() / CAPITAL:+.1%} of capital) | "
+        f"  net P&L ₹{df['net'].sum():+,.0f} ({df['net'].sum() / settings.CAPITAL:+.1%} of capital) | "
         f"gross ₹{df['gross'].sum():+,.0f} | charges ₹{df['charges'].sum():,.0f}",
-        f"  profit factor {profit_factor:.2f} | worst drawdown ₹{drawdown:,.0f} ({drawdown / CAPITAL:.1%})",
+        f"  profit factor {profit_factor:.2f} | worst drawdown ₹{drawdown:,.0f} ({drawdown / settings.CAPITAL:.1%})",
     ]
 
 
 def main():
     parser = argparse.ArgumentParser(description='Backtest the ORB intraday strategy')
-    parser.add_argument('--source', choices=['fyers', 'yahoo'], default='fyers')
-    parser.add_argument('--days', type=int, default=365, help='calendar days of history (Fyers free plan: 1 year)')
-    parser.add_argument('--symbols', type=int, default=0, help='use only the first N stocks (0 = all)')
+    parser.add_argument('--source', choices=['fyers', 'kite', 'dhan', 'yahoo'], default=settings.BACKTEST_SOURCE)
+    parser.add_argument('--days', type=int, default=settings.BACKTEST_DAYS, help='calendar days of history (Fyers free plan: 1 year)')
+    parser.add_argument('--symbols', type=int, default=settings.BACKTEST_SYMBOLS, help='use only the first N stocks (0 = all)')
     args = parser.parse_args()
 
     run_id = start_run(STRATEGY)
     end = date.today() - timedelta(days=1)
     start = end - timedelta(days=args.days)
-    with open(UNIVERSE, newline='') as f:
+    with open(settings.UNIVERSE, newline='') as f:
         symbols = [row['symbol'] for row in csv.DictReader(f)]
     if args.symbols:
         symbols = symbols[:args.symbols]
     log.info('ORB backtest: %d stocks, %s data, %s to %s', len(symbols), args.source, start, end)
 
-    nifty = load('NIFTY', args.source, start, end)
+    nifty = load(settings.INDEX, args.source, start, end)
     if nifty.empty:
         raise RuntimeError('No Nifty candles: check the data source')
     nifty_ok = nifty_above_open(nifty)
@@ -167,10 +157,10 @@ def main():
         candidates.extend(found)
         log.info('[%d/%d] %s: %d candles, %d signals', n, len(symbols), symbol, len(df), len(found))
 
-    trades = apply_daily_limits(candidates)
+    trades = apply_daily_limits(candidates, p=settings.rule_settings())
     days = sorted({t['day'] for t in trades})
     split = days[int(len(days) * 2 / 3)] if len(days) >= 3 else None
-    lines = ['', f'Capital ₹{CAPITAL:,} | risk {RISK_PER_TRADE:.1%} per trade | slippage {SLIPPAGE:.2%} per fill', '']
+    lines = ['', f'Capital ₹{settings.CAPITAL:,} | risk {settings.RISK_PER_TRADE:.1%} per trade | slippage {settings.SLIPPAGE:.2%} per fill', '']
     lines += summary(trades, 'All trades')
     if split:
         lines += summary([t for t in trades if t['day'] < split], 'First two-thirds')

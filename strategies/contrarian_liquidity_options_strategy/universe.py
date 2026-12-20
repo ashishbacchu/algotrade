@@ -10,15 +10,15 @@ two symbols per stock plus NIFTY futures.
 
 import csv
 from datetime import datetime
-from pathlib import Path
 
-EXCLUDED = Path(__file__).with_name('excluded.csv')
 STOCK_FUTURE, INDEX_FUTURE, STOCK_OPTION = 13, 11, 15  # instrument_type in the symbol master
-INDEX = 'NIFTY'
 
 
-def load_excluded(path=EXCLUDED):
+def load_excluded(path=None):
     """The sector exclusion set 𝔅: symbols that are recorded but never traded."""
+    if path is None:
+        from strategies.contrarian_liquidity_options_strategy.main import EXCLUDED
+        path = EXCLUDED
     with open(path, newline='') as f:
         return {row['symbol'].strip().upper() for row in csv.DictReader(f) if row['symbol'].strip()}
 
@@ -60,9 +60,12 @@ def pick_universe(master, today, excluded, size, traded_value, keep=()):
     ]
 
 
-def index_future(master, today):
+def index_future(master, today, index=None):
     """The nearest NIFTY future's symbol."""
-    return nearest_futures(master, today, INDEX_FUTURE)[INDEX]['symbol']
+    if index is None:
+        from strategies.contrarian_liquidity_options_strategy.main import INDEX
+        index = INDEX
+    return nearest_futures(master, today, INDEX_FUTURE)[index]['symbol']
 
 
 def option_contracts(master, stock, opt_type, expiry):

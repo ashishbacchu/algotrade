@@ -1,5 +1,8 @@
 """Telegram price alerts, as a script that runs unattended on the cloud server.
 
+Control this strategy with the constants below: BROKER, PRICE_SOURCE, EXCHANGE, WATCHLIST,
+INCLUDE_HOLDINGS, polling interval and market close. Target and stop prices live in WATCHLIST.
+
 Watches the stocks in watchlist.csv (in this folder) and sends a Telegram message when one hits its
 target or stop loss. Read-only: no orders are placed.
 
@@ -16,11 +19,11 @@ The watchlist is re-read whenever the file changes, so edits apply within a minu
 If an edit has a mistake, the previous watchlist stays in use and Telegram says what's wrong.
 
 At market close (15:30) it stops by itself and sends an end-of-day summary to Telegram:
-today's alerts, the stocks still being watched, and your Zerodha holdings. Stopping it early
-(Ctrl+C or `pkill -f strategies/price_alerts/price_alerts.py`) sends the same summary.
+today's alerts, the stocks still being watched, and the selected broker's holdings. Stopping it early
+(Ctrl+C or `pkill -f strategies/price_alerts/main.py`) sends the same summary.
 
 Prices come from Yahoo Finance (utils.market_data.yahoo); messages go through utils.notifications.telegram, which
-reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from .env. Holdings come from utils.brokers.kite.
+reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from .env. BROKER selects holdings; PRICE_SOURCE selects Yahoo or broker quotes.
 This file is the run loop; the rules and message texts are in alerts.py, and reading the
 watchlist is in watchlist.py.
 
@@ -29,12 +32,12 @@ data/price_alerts/<start time>.db (utils.core.run):
     runs      start and end of the run, and how it ended
     prices    every price check
     alerts    every alert sent (also what stops an alert from repeating, read from every run's database)
-    holdings  a snapshot of your Zerodha holdings at the end of the run
+    holdings  a snapshot of the selected broker's holdings at the end of the run
 
 Run it from the project root:
-    .venv/bin/python strategies/price_alerts/price_alerts.py
+    .venv/bin/python strategies/price_alerts/main.py
 
-On the server, cron starts it at 09:10 IST on weekdays (see `crontab -l` for the job and an explanation).
+The server's 09:10 IST weekday cron job is currently paused (commented out).
 """
 
 import logging
@@ -42,6 +45,7 @@ import sqlite3
 import time
 from datetime import datetime
 from datetime import time as clock
+from pathlib import Path
 
 from strategies.price_alerts.alerts import (
     LEVELS,
@@ -53,15 +57,18 @@ from strategies.price_alerts.alerts import (
     level_key,
     open_levels,
 )
-from strategies.price_alerts.watchlist import WATCHLIST, load_watchlist
-from utils.brokers.kite import holding_quantity
-from utils.brokers.kite import login as kite_login
+from strategies.price_alerts.watchlist import load_watchlist
+from utils.brokers.api import get_broker, holding_quantity, require
 from utils.core.run import query, start_run, try_record
-from utils.market_data.yahoo import get_price
+from utils.market_data import yahoo
 from utils.notifications.telegram import send_message, try_send
 
 STRATEGY = 'price_alerts'  # names its folder in data/
-
+BROKER = 'kite'  # 'kite', 'dhan' or 'fyers': holdings and, if selected, prices
+PRICE_SOURCE = 'yahoo'  # 'yahoo' or 'broker'; Kite Personal cannot supply quotes
+EXCHANGE = 'NSE'
+INCLUDE_HOLDINGS = True
+WATCHLIST = Path(__file__).with_name('watchlist.csv')
 CHECK_EVERY = 60  # seconds between price checks
 MARKET_CLOSE = clock(15, 30)  # stop watching and send the end-of-day summary
 
@@ -84,10 +91,12 @@ def seconds_to_close():
 
 
 def holdings_section(run_id):
-    """Fetch Zerodha holdings, save a snapshot of them, and return them as summary text."""
+    """Fetch the selected broker's normalized holdings and save the snapshot."""
+    if not INCLUDE_HOLDINGS:
+        return 'Disabled in strategy settings'
     try:
-        holdings = kite_login().holdings()
-    except Exception as e:  # the summary should still go out if Zerodha login fails
+        holdings = get_broker(BROKER).holdings()
+    except Exception as e:  # the summary should still go out if login fails
         log.warning('Holdings unavailable (%s)', type(e).__name__)
         return f'unavailable ({type(e).__name__})'
 
@@ -105,8 +114,26 @@ def holdings_section(run_id):
     return holdings_summary(holdings)
 
 
+def get_price(symbol):
+    """Read the configured source; never switch sources silently after a failure."""
+    if PRICE_SOURCE == 'yahoo':
+        return yahoo.get_price(symbol, exchange=EXCHANGE)
+    if PRICE_SOURCE != 'broker':
+        raise ValueError("PRICE_SOURCE must be 'yahoo' or 'broker'")
+    broker = get_broker(BROKER)
+    name = broker.symbol(symbol, exchange=EXCHANGE)
+    price = broker.quotes([name]).get(name, {}).get('lp')
+    if price is None:
+        raise RuntimeError(f'No price for {symbol} from {BROKER}')
+    return price
+
+
 def main():
     run_id = start_run(STRATEGY)  # also turns a stop request (pkill, timeout) into Ctrl+C
+    broker = get_broker(BROKER)
+    if PRICE_SOURCE not in ('broker', 'yahoo'):
+        raise ValueError("PRICE_SOURCE must be 'yahoo' or 'broker'")
+    require(broker, *(['holdings'] if INCLUDE_HOLDINGS else []), *(['quotes'] if PRICE_SOURCE == 'broker' else []))
     try_record(STRATEGY, run_id, 'runs', {'event': 'started'})
 
     # Fails fast if Telegram isn't set up; the error is in this run's log file
@@ -157,7 +184,7 @@ def main():
 
     watching = [s['symbol'] for s in watchlist if open_levels(s, done)]
     log.info('%s. Still watching: %s', reason.capitalize(), ', '.join(watching) or 'none')
-    summary = day_summary(reason, watchlist, alerts_today, done, prices, holdings_section(run_id))
+    summary = day_summary(reason, watchlist, alerts_today, done, prices, holdings_section(run_id), broker=BROKER)
     try_send(summary)
     try_record(STRATEGY, run_id, 'runs', {'event': reason, 'alerts': len(alerts_today)})
     log.info('Summary sent, exiting.\n%s', summary)

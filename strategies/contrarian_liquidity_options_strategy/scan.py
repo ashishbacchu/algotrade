@@ -5,11 +5,10 @@ admitted (Definition 3.1). Within a scan, stocks are visited in the watch list's
 PDF leaves that order to the implementation.
 """
 
-from strategies.contrarian_liquidity_options_strategy.detection import BUY, PARAMS, SELL, admit, detect, signal_gate
-from strategies.contrarian_liquidity_options_strategy.universe import INDEX
+from strategies.contrarian_liquidity_options_strategy.detection import BUY, SELL, parameters, admit, detect, signal_gate
 
 
-def scan(recorder, universe, scan_time, consumed, excluded, mean_volume, p=PARAMS):
+def scan(recorder, universe, scan_time, consumed, excluded, mean_volume, p=None):
     """Returns (formed, eligible).
 
     formed: [(stock dict, Record, why it can't trade or None)] for every record formed in this scan.
@@ -17,8 +16,9 @@ def scan(recorder, universe, scan_time, consumed, excluded, mean_volume, p=PARAM
     be published is the day's pick.
     consumed is updated in place.
     """
-    nifty = recorder.venue_path(INDEX, 'fut', scan_time)
-    nifty_book = recorder.book_until(INDEX, scan_time)
+    p = parameters(p)
+    nifty = recorder.venue_path(p['index'], 'fut', scan_time)
+    nifty_book = recorder.book_until(p['index'], scan_time)
     slots = {BUY: 0, SELL: 0}
     formed, eligible = [], []
     for s in universe:

@@ -13,13 +13,18 @@ option-chain data need an active Data API plan).
 
 import json
 import os
+import time
 from datetime import datetime, timedelta
+from functools import lru_cache
+from io import StringIO
 
+import pandas as pd
 import pyotp
 import requests
 from dhanhq import DhanContext, dhanhq
 
 from utils.core.env import ROOT, load_env
+from utils.brokers.api import _holding
 
 REQUIRED_KEYS = ['DHAN_CLIENT_ID', 'DHAN_PIN', 'DHAN_TOTP_SECRET']
 FOLDER = ROOT / 'data' / 'dhan'  # git-ignored
@@ -29,6 +34,109 @@ PROFILE_URL = 'https://api.dhan.co/v2/profile'
 RENEW_BEFORE = timedelta(minutes=15)  # make a new token this long before the saved one expires
 
 _client = None
+CAPABILITIES = frozenset({'holdings', 'quotes', 'candles'})
+_last_data_request = 0.0
+
+
+def _wait_turn():
+    global _last_data_request
+    time.sleep(max(0, _last_data_request + 1.05 - time.monotonic()))
+    _last_data_request = time.monotonic()
+
+
+def _data(response, operation):
+    if not isinstance(response, dict) or response.get('status') != 'success':
+        raise RuntimeError(f'Dhan {operation} failed; check token validity and Data API plan')
+    return response.get('data')
+
+
+def holdings():
+    """Normalized account holdings. Dhan does not provide valuation prices here."""
+    return [_holding(h['tradingSymbol'], h['totalQty'], h['avgCostPrice'])
+            for h in (_data(login().get_holdings(), 'holdings') or [])]
+
+
+def symbol(name, exchange='NSE'):
+    """Cash ticker or NIFTY; security IDs are resolved internally from the daily master."""
+    return name if ':' in name else f'{exchange}:{name}'
+
+
+@lru_cache(maxsize=2)
+def _security_master(day):
+    response = requests.get('https://images.dhan.co/api-data/api-scrip-master.csv', timeout=60)
+    response.raise_for_status()
+    return pd.read_csv(StringIO(response.text), dtype=str).fillna('')
+
+
+def _resolve(name):
+    exchange, ticker = name.split(':', 1)
+    if exchange not in ('NSE', 'BSE'):
+        raise ValueError('Dhan cash/index adapter supports NSE and BSE only')
+    df = _security_master(datetime.now().date())
+    index = ticker == 'NIFTY' and exchange == 'NSE'
+    if index:
+        match = df[(df['SEM_SMST_SECURITY_ID'] == '13') & (df['SEM_INSTRUMENT_NAME'] == 'INDEX')]
+    else:
+        match = df[(df['SEM_EXM_EXCH_ID'] == exchange) & (df['SEM_INSTRUMENT_NAME'] == 'EQUITY')
+                   & (df['SEM_TRADING_SYMBOL'] == ticker)]
+    ids = match['SEM_SMST_SECURITY_ID'].unique()
+    if len(ids) != 1:
+        raise ValueError(f'Dhan instrument must resolve uniquely: {name}')
+    return str(ids[0]), 'IDX_I' if index else f'{exchange}_EQ', 'INDEX' if index else 'EQUITY'
+
+
+def quotes(symbols):
+    """Normalized quotes; an active Dhan Data API plan is required."""
+    names = list(dict.fromkeys(symbols))
+    out = {}
+    for i in range(0, len(names), 1000):
+        instruments = {s: _resolve(s) for s in names[i:i + 1000]}
+        request = {}
+        for security, segment, _ in instruments.values():
+            request.setdefault(segment, []).append(int(security))
+        _wait_turn()
+        payload = _data(login().quote_data(request), 'quotes') or {}
+        # The SDK can retain the API's inner data/status envelope.
+        payload = payload.get('data', payload)
+        for name, (security, segment, _) in instruments.items():
+            q = payload.get(segment, {}).get(security)
+            if q is not None:
+                out[name] = {'lp': q.get('last_price'), 'prev_close_price': q.get('ohlc', {}).get('close'),
+                             'volume': q.get('volume')}
+    return out
+
+
+def candles(symbol, resolution, start, end):
+    """Inclusive cash/index history, IST candle schema, with 90-day request chunks."""
+    if resolution not in ('D', '1', '5', '15', '25', '60'):
+        raise ValueError(f'Unsupported Dhan candle resolution: {resolution}')
+    security, segment, instrument = _resolve(symbol)
+    frames, cursor = [], start
+    while cursor <= end:
+        last = min(end, cursor + timedelta(days=89))
+        args = dict(security_id=security, exchange_segment=segment, instrument_type=instrument,
+                    from_date=cursor.isoformat(), to_date=(last + timedelta(days=1)).isoformat())
+        _wait_turn()
+        response = (login().historical_daily_data(**args) if resolution == 'D'
+                    else login().intraday_minute_data(**args, interval=int(resolution)))
+        data = _data(response, 'candles') or {}
+        frames.append(pd.DataFrame({key: data.get(key, []) for key in
+                                    ('timestamp', 'open', 'high', 'low', 'close', 'volume')}))
+        cursor = last + timedelta(days=1)
+    df = (pd.concat(frames, ignore_index=True) if frames else
+          pd.DataFrame(columns=['timestamp', 'open', 'high', 'low', 'close', 'volume']))
+    df = df.rename(columns={'timestamp': 'time'})
+    df['time'] = pd.to_datetime(df['time'], unit='s', utc=True).dt.tz_convert('Asia/Kolkata').dt.tz_localize(None)
+    df = df[(df['time'].dt.date >= start) & (df['time'].dt.date <= end)]
+    return df.sort_values('time').drop_duplicates('time').reset_index(drop=True)
+
+
+def symbol_master(segment):
+    raise NotImplementedError('Dhan normalized derivatives master adapter is not implemented')
+
+
+def live_feed(depth_symbols, quote_symbols, on_depth, on_quote, on_error=None):
+    raise NotImplementedError('Dhan normalized depth-feed adapter is not implemented')
 
 
 def login(fresh=False):

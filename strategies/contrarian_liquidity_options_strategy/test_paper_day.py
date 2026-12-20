@@ -12,10 +12,31 @@ from datetime import date, datetime, time, timedelta
 import pandas as pd
 import pytest
 
-from strategies.contrarian_liquidity_options_strategy import contrarian_liquidity_options_strategy as main
+from strategies.contrarian_liquidity_options_strategy import main as main
 from strategies.contrarian_liquidity_options_strategy import trades, universe
 
 TODAY = date(2026, 12, 14)  # a Monday
+
+
+def test_main_parameters_drive_detection_and_barriers(monkeypatch):
+    from strategies.contrarian_liquidity_options_strategy import detection
+    before = detection.futures_barriers(100, detection.BUY)
+    monkeypatch.setitem(main.PARAMS, 'futures_target', 0.05)
+    monkeypatch.setitem(main.PARAMS, 'futures_stop', 0.02)
+    assert detection.futures_barriers(100, detection.BUY) == (105, 98)
+    assert before != (105, 98)
+    monkeypatch.setattr(main, 'DECISION_END', time(10, 0))
+    assert main.rule_parameters()['decision_end'] == time(10, 0)
+
+
+@pytest.mark.parametrize('name', ['kite', 'dhan'])
+def test_unsupported_broker_fails_before_fetching_or_login(name, monkeypatch):
+    from utils.brokers.api import get_broker
+    broker = get_broker(name)
+    monkeypatch.setattr(main, 'BROKER', name)
+    monkeypatch.setattr(broker, 'login', lambda: pytest.fail('Must validate before login'))
+    with pytest.raises(NotImplementedError, match='live_feed'):
+        main.build_session('test', TODAY)
 DEC, JAN = date(2026, 12, 29), date(2027, 1, 25)
 
 

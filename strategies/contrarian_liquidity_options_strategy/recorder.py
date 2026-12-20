@@ -17,23 +17,30 @@ from collections import Counter, defaultdict
 
 from strategies.contrarian_liquidity_options_strategy.detection import aggregate
 
-BUCKET = 1.05  # size histogram resolution: each bucket is 5% wider than the one below
-BOOK_EVERY = 30  # seconds between futures book-ratio samples
-HISTORY_SESSIONS = 20  # recent sessions whose histograms set the large-order thresholds
+def _bucket_base(base):
+    if base is None:
+        from strategies.contrarian_liquidity_options_strategy.main import BUCKET
+        base = BUCKET
+    if base <= 1:
+        raise ValueError("BUCKET must be greater than one")
+    return base
 
 
-def bucket(size):
-    return math.floor(math.log(size, BUCKET))
+def bucket(size, base=None):
+    return math.floor(math.log(size, _bucket_base(base)))
 
 
-def thresholds(hist_rows, quantile, min_observations):
+def thresholds(hist_rows, quantile, min_observations, bucket_base=None):
     """{(stock, venue, side): size} above which a displayed level is a large order (θ1, θ2).
 
     hist_rows are saved histogram rows (stock, venue, side, bucket, count) from earlier sessions. A book with
     fewer than min_observations observations gets no threshold, so it records no large orders yet.
     """
+    base = _bucket_base(bucket_base)
     counts = defaultdict(Counter)
     for r in hist_rows:
+        if r.get("bucket_base", 1.05) != base:
+            raise ValueError("Histogram bucket ratio differs from BUCKET; do not mix calibrations")
         counts[(r['stock'], r['venue'], r['side'])][int(r['bucket'])] += int(r['count'])
     out = {}
     for key, c in counts.items():
@@ -44,7 +51,7 @@ def thresholds(hist_rows, quantile, min_observations):
         for b in sorted(c):
             seen += c[b]
             if seen >= quantile * total:
-                out[key] = BUCKET ** (b + 1)  # the top of the bucket holding the quantile
+                out[key] = base ** (b + 1)  # the top of the bucket holding the quantile
                 break
     return out
 
@@ -56,7 +63,12 @@ def minute_of(when):
 class Recorder:
     """The session-to-date picture of every watched book. Feed it messages; flush() returns rows to save."""
 
-    def __init__(self, instruments, large_size):
+    def __init__(self, instruments, large_size, bucket_base=None, book_every=None):
+        self.bucket_base = _bucket_base(bucket_base)
+        if book_every is None:
+            from strategies.contrarian_liquidity_options_strategy.main import BOOK_EVERY
+            book_every = BOOK_EVERY
+        self.book_every = book_every
         self.instruments = instruments  # feed symbol -> (stock, venue)
         self.large_size = large_size  # (stock, venue, side) -> size, from thresholds()
         self.levels = {}  # feed symbol -> {(side, price): (size, orders)} at the last snapshot
@@ -85,7 +97,7 @@ class Recorder:
                 current[(side, price)] = (size, orders)
                 if before.get((side, price)) == (size, orders):
                     continue  # unchanged since the last snapshot: not a new observation
-                self.hist[(stock, venue, side, bucket(size))] += 1
+                self.hist[(stock, venue, side, bucket(size, self.bucket_base))] += 1
                 limit = self.large_size.get((stock, venue, side))
                 if limit and size > limit:
                     merged = self.pending[(minute, stock, venue, side, price)]
@@ -103,7 +115,7 @@ class Recorder:
         if venue == 'fut':
             buy, sell = msg.get('total_buy_qty'), msg.get('total_sell_qty')
             last = self.book[stock][-1][0] if self.book[stock] else None
-            if buy and sell and (last is None or (now - last).total_seconds() >= BOOK_EVERY):
+            if buy and sell and (last is None or (now - last).total_seconds() >= self.book_every):
                 self.book[stock].append((now, buy / sell))
                 self._new_book.append({'time': f'{now:%Y-%m-%d %H:%M:%S}', 'stock': stock, 'ratio': round(buy / sell, 4)})
         elif venue == 'spot' and msg.get('volume'):
@@ -130,7 +142,7 @@ class Recorder:
 
     def histogram_rows(self, now):
         """Observations counted since the last call, as rows to save; sessions are summed when thresholds are made."""
-        rows = [{'day': f'{now:%Y-%m-%d}', 'stock': s, 'venue': v, 'side': side, 'bucket': b, 'count': n}
+        rows = [{'day': f'{now:%Y-%m-%d}', 'stock': s, 'venue': v, 'side': side, 'bucket': b, 'count': n, 'bucket_base': self.bucket_base}
                 for (s, v, side, b), n in sorted(self.hist.items())]
         self.hist.clear()
         return rows

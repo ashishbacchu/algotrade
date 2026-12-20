@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from strategies.orb_alerts import backtest as B
-from strategies.orb_alerts import orb_alerts as O
+from strategies.orb_alerts import main as O
 from strategies.orb_alerts import rules as R
 from strategies.orb_alerts.indicators import atr, vwap
 from utils.brokers import fyers
@@ -24,7 +24,7 @@ BARS = 75  # 09:15 to 15:25
 
 
 def at(day, k):
-    return datetime.combine(day, time(9, 15)) + k * R.CANDLE
+    return datetime.combine(day, time(9, 15)) + k * O.CANDLE
 
 
 def day_bars(day, rows):
@@ -76,19 +76,19 @@ def test_relative_volume():
 def test_a_breakout_enters_at_the_next_open_with_stop_target_and_size():
     [t] = live(at(TODAY, 77))
     df = stock().copy()
-    df['atr'] = atr(df, R.ATR_BARS)
+    df['atr'] = atr(df, O.ATR_BARS)
     signal = df[df['time'] == at(TODAY, 3)].index[0]
-    assert t['entry_time'] == at(TODAY, 4) and t['entry'] == pytest.approx(101.6 * (1 + R.SLIPPAGE))
+    assert t['entry_time'] == at(TODAY, 4) and t['entry'] == pytest.approx(101.6 * (1 + O.SLIPPAGE))
     assert t['stop'] == pytest.approx(max(99.8, t['entry'] - df['atr'].iloc[signal]))
     risk = t['entry'] - t['stop']
-    assert t['target'] == pytest.approx(t['entry'] + R.TARGET_R * risk)
-    assert t['qty'] == int(min(R.CAPITAL * R.RISK_PER_TRADE / risk, R.CAPITAL * R.MAX_POSITION / t['entry']))
+    assert t['target'] == pytest.approx(t['entry'] + O.TARGET_R * risk)
+    assert t['qty'] == int(min(O.CAPITAL * O.RISK_PER_TRADE / risk, O.CAPITAL * O.MAX_POSITION / t['entry']))
 
 
 def test_the_trade_books_half_at_target_and_the_rest_at_the_time_exit():
     [t] = live(at(TODAY, 77))
     assert [f[3] for f in t['fills']] == ['target', 'time exit']
-    assert t['fills'][0][0] == t['qty'] // 2 and t['fills'][1][2] == datetime.combine(TODAY, R.TIME_EXIT)
+    assert t['fills'][0][0] == t['qty'] // 2 and t['fills'][1][2] == datetime.combine(TODAY, O.TIME_EXIT)
     assert t['net'] is not None and t['net'] > 0
 
 
@@ -120,14 +120,14 @@ def trade(day, entry_minute, net, exit_minute=None):
 
 def test_daily_limits():
     four = [trade(TODAY, m, 100, m + 1) for m in range(4)]
-    assert len(R.apply_daily_limits(four)) == R.MAX_TRADES_PER_DAY
-    loss = -R.DAILY_LOSS_LIMIT * R.CAPITAL / 2
+    assert len(R.apply_daily_limits(four)) == O.MAX_TRADES_PER_DAY
+    loss = -O.DAILY_LOSS_LIMIT * O.CAPITAL / 2
     losers = [trade(TODAY, 0, loss, 5), trade(TODAY, 1, loss, 6), trade(TODAY, 30, 100, 40)]
     assert [t['symbol'] for t in R.apply_daily_limits(losers)] == ['S0', 'S1'], 'no entries after the loss limit'
     open_losers = [trade(TODAY, 0, None), trade(TODAY, 1, None), trade(TODAY, 30, 100, 40)]
     assert len(R.apply_daily_limits(open_losers)) == 3, 'open trades are not losses yet'
     two_days = four + [trade(TODAY - timedelta(1), m, 100, m + 1) for m in range(4)]
-    assert len(R.apply_daily_limits(two_days)) == 2 * R.MAX_TRADES_PER_DAY, 'each day has its own limits'
+    assert len(R.apply_daily_limits(two_days)) == 2 * O.MAX_TRADES_PER_DAY, 'each day has its own limits'
 
 
 # ---------------------------------------------------------------- backtest
@@ -209,3 +209,33 @@ def test_a_live_day_sends_each_step_once(fake_day):
     again = fake_day()
     assert [m.split()[0] for m in again] == ['✅', '📊'], 'a restart the same day repeats no alert'
     assert len(run.query('orb_alerts', 'SELECT * FROM alerts')) == 3
+
+
+def test_main_settings_drive_both_paper_alerts_and_backtest(monkeypatch):
+    [original] = live(at(TODAY, 77))
+    monkeypatch.setattr(O, 'CAPITAL', O.CAPITAL / 2)
+    monkeypatch.setattr(O, 'TARGET_R', 3.0)
+    [changed] = live(at(TODAY, 77))
+    [backtest] = B.simulate_symbol('AAA', stock(), B.nifty_above_open(nifty()))
+    assert changed['qty'] == original['qty'] // 2
+    assert changed['target'] == pytest.approx(changed['entry'] + 3 * (changed['entry'] - changed['stop']))
+    assert backtest['qty'] == changed['qty']
+    assert backtest['net'] == round(changed['net'], 2)
+    monkeypatch.setattr(O, 'LAST_ENTRY', time(9, 30))
+    assert live(at(TODAY, 77)) == []
+    assert B.simulate_symbol('AAA', stock(), B.nifty_above_open(nifty())) == []
+
+
+@pytest.mark.parametrize('name', ['kite', 'dhan', 'fyers'])
+def test_round_uses_only_the_selected_broker(name, monkeypatch):
+    from utils.brokers.api import get_broker
+    broker = get_broker(name)
+    seen = []
+    def candles(symbol, resolution, start, end):
+        seen.append((symbol, resolution))
+        return nifty() if symbol == broker.symbol(O.INDEX) else stock()
+    monkeypatch.setattr(O, 'BROKER', name)
+    monkeypatch.setattr(broker, 'candles', candles)
+    taken, skipped, passed = O.run_round(['AAA'], None, TODAY - timedelta(days=45), at(TODAY, 77))
+    assert len(taken) == 1 and not skipped and passed == {'AAA'}
+    assert seen == [(broker.symbol(O.INDEX), O.RESOLUTION), (broker.symbol('AAA'), O.RESOLUTION)]

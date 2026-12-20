@@ -5,10 +5,31 @@ Run: .venv/bin/python -m pytest strategies/contrarian_liquidity_options_strategy
 
 from datetime import datetime, timedelta
 
-from strategies.contrarian_liquidity_options_strategy import recorder as rec
+import pytest
+
+from strategies.contrarian_liquidity_options_strategy import recorder as rec, main
 
 T0 = datetime(2026, 12, 14, 9, 20, 10)
 SPOT, FUT = 'NSE:AAA-EQ', 'NSE:AAA26DECFUT'
+
+
+def test_main_book_sampling_and_histogram_settings_are_used(monkeypatch):
+    monkeypatch.setattr(main, 'BOOK_EVERY', 60)
+    monkeypatch.setattr(main, 'BUCKET', 1.1)
+    r = recorder()
+    assert r.book_every == 60 and r.bucket_base == 1.1
+    quote = {'symbol': FUT, 'total_buy_qty': 200, 'total_sell_qty': 100}
+    r.on_quote(quote, T0)
+    r.on_quote(quote, T0 + timedelta(seconds=30))
+    assert len(r.book['AAA']) == 1
+    r.on_quote(quote, T0 + timedelta(seconds=60))
+    assert len(r.book['AAA']) == 2
+    r.on_depth(depth(SPOT, [(100, 500, 2)]), T0)
+    rows = r.histogram_rows(T0)
+    assert all(row['bucket_base'] == 1.1 for row in rows)
+    assert rec.thresholds(rows, 0.85, 1)
+    with pytest.raises(ValueError, match='do not mix'):
+        rec.thresholds(rows, 0.85, 1, bucket_base=1.05)
 
 
 def depth(symbol, bids, asks=((99.0, 100, 1),)):
@@ -55,7 +76,7 @@ def test_thresholds_from_histograms():
     rows = [{'stock': 'AAA', 'venue': 'spot', 'side': 'b', 'bucket': rec.bucket(size), 'count': n}
             for size, n in ((100, 850), (10_000, 150))]
     sizes = rec.thresholds(rows, quantile=0.85, min_observations=1000)
-    assert 100 < sizes[('AAA', 'spot', 'b')] <= 100 * rec.BUCKET ** 2, '85% of levels are at or below ~100'
+    assert 100 < sizes[('AAA', 'spot', 'b')] <= 100 * main.BUCKET ** 2, '85% of levels are at or below ~100'
     assert rec.thresholds(rows, 0.85, min_observations=1001) == {}, 'too little history: no threshold'
 
 

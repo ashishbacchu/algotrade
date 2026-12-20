@@ -2,9 +2,11 @@
 
 core/           env.py       load_env(): credentials from .env; ROOT, the project folder
                 run.py       start_run(), record(), try_record(), query(): each run's log and SQLite database in data/<strategy>/
-brokers/        kite.py      Zerodha: login(), holding_quantity()
-                dhan.py      Dhan: login() (PIN + TOTP, token saved in data/dhan/ for its 24 hours)
-                fyers.py     Fyers: login(), candles() (cached in data/fyers/), quotes(), symbol_master(), live_feed()
+brokers/        api.py       get_broker(), require(), holding_quantity(): selector and shared read-only contract
+                kite.py      login(fresh=False), symbol(), holdings(), quotes(), candles(); holding_quantity() for raw SDK rows
+                dhan.py      login(fresh=False), symbol(), holdings(), quotes(), candles(); PIN/TOTP token cache in data/dhan/
+                fyers.py     login(fresh=False), symbol(), holdings(), quotes(), candles(), symbol_master(), live_feed()
+                All expose symbol_master()/live_feed(); Kite/Dhan explicitly reject these unimplemented adapters.
 market_data/    yahoo.py     get_price(), candles(): free, no login, when a broker can't quote
 notifications/  telegram.py  send_message(), try_send(), read_messages(), find_chat_ids(), last_update_id()
 costs/          charges.py   intraday_order_charges(): brokerage, STT, exchange, SEBI, stamp duty, GST

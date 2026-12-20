@@ -7,14 +7,14 @@ Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kitecon
 ```
 utils/                     # infrastructure only, one sub-folder per category; import as `utils.<category>.<module>`
   core/                    #   env.py: load_env(), credentials from .env · run.py: start_run(), record(), try_record(), query(), runs' logs and databases in data/
-  brokers/                 #   kite.py dhan.py fyers.py: one module per broker, login() plus that broker's account and market data (fyers.py also candles(), quotes(), symbol_master(), live_feed())
+  brokers/                 #   api.py: get_broker(), require(), holding_quantity(); kite.py dhan.py fyers.py: login(), symbol(), holdings(), quotes(), candles(), symbol_master(), live_feed()
   market_data/             #   yahoo.py: get_price(), candles() without a broker
   notifications/           #   telegram.py: send_message(), try_send(), read_messages()
   costs/                   #   charges.py: intraday_order_charges()
 strategies/
   <strategy>/              # one folder per strategy idea
     <strategy>.ipynb       # practice: try the idea here first; never deployed
-    <strategy>.py          # main file: settings and main(), the run loop. Start reading and debugging here
+    main.py                # main file: settings and main(), the run loop. Start reading and debugging here
     <topic>.py             # the strategy's own functions (rules, signals, messages), used by the main file
     *.csv                  # its inputs (watchlist, universe)
     test_*.py              # its tests, if any
@@ -35,11 +35,13 @@ Keep the project this small:
   - It sits in the right category folder from the layout above: broker code in `brokers/<broker>.py`, data sources without a broker in `market_data/`, messaging in `notifications/`, charges in `costs/`, credentials, logs and databases in `core/`. A new module goes in one of these folders, never loose in `utils/`; ask before creating a new category folder.
   - Imports use the full path (`from utils.brokers.kite import login`, `python -m utils.brokers.fyers`), and anything that refers to a moved or renamed module (strategies, notebooks, docstrings, skills, the server's crontab) is updated in the same change.
   - If a module or public function was added, renamed or removed, the category lists here and in `utils/__init__.py` are updated in the same change.
-- Name a strategy's main file after its folder (`strategies/price_alerts/price_alerts.py`). It holds the settings and `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
-- Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/<strategy>.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
+- Every strategy's entry point is `main.py` (`strategies/price_alerts/main.py`). Put all its configurable constants at the top: `BROKER`, inputs, capital/risk, thresholds, timing and paper/backtest settings. It holds `main()`, and reads top to bottom: setup, the loop, the end-of-run summary. Put everything else in topic files next to it (`watchlist.py`, `alerts.py`, `rules.py`) and import them with the full path, `from strategies.price_alerts.watchlist import load_watchlist`, which works from scripts, notebooks, tests and the debugger alike.
+- Strategy helpers take settings explicitly; optional defaults resolve `main.py` settings at call time, never copy a second set of constants or capture mutable settings in default arguments. Keep rule explanations in the entry point's docstring so it is the starting point for analysis.
+- Select brokers with `from utils.brokers.api import get_broker, require` and `broker = get_broker(BROKER)`. Use the same names and signatures on each broker module: `login(fresh=False)`, `symbol(name, exchange='NSE')`, `holdings()`, `quotes(symbols)`, `candles(symbol, resolution, start, end)`, `symbol_master(segment)`, `live_feed(depth_symbols, quote_symbols, on_depth, on_quote, on_error=None)`. Validate required `CAPABILITIES` before login. The derivatives-master and depth-feed adapters are currently Fyers-only; Kite/Dhan reject those explicitly. Cash/index candles and quotes require the selected broker's data permissions; never silently switch brokers. Holdings share a normalized schema with total quantity (including T1) and unavailable valuation fields set to None. `PRICE_SOURCE = 'yahoo'` remains the explicit default for price alerts because Kite Personal has no quotes.
+- Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/main.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
 - Every run calls `start_run('<strategy>')` first, which logs to `data/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
 - An unattended strategy must keep running when Telegram or the database hiccups: send with `try_send(text)` and save with `try_record(...)`, which log the problem and return False instead of raising. `start_run()` also turns a stop request (pkill, timeout) into `KeyboardInterrupt`, so one `except KeyboardInterrupt:` handles Ctrl+C and stops alike. Don't copy these helpers into strategies.
-- A new idea starts as `strategies/<name>/` holding just `<name>.ipynb` to practise in. It becomes a deployed strategy once it has its main file `<name>.py` and a cron job on the server; nothing deploys from notebooks. Keep a notebook's own logic out of `utils/` too, and import the strategy's topic files rather than copying them.
+- A new idea starts as `strategies/<name>/` holding just `<name>.ipynb` to practise in. It becomes a deployed strategy once it has its main file `main.py` and a cron job on the server; nothing deploys from notebooks. Keep a notebook's own logic out of `utils/` too, and import the strategy's topic files rather than copying them.
 - Tests sit next to the code they test, as `test_*.py` (`strategies/<strategy>/`, `utils/<category>/`), and run offline: fake Telegram, brokers, prices and the clock with pytest's `monkeypatch`, and point `utils.core.run.DATA` at `tmp_path`. Run all of them with `.venv/bin/python -m pytest -q` after every change to code and before every commit; a change to a strategy's rules or a `utils/` module comes with a test for it. Never keep tests or check scripts outside the project folder.
 - When moving or renaming a strategy or its files, update the paths in its docstrings and the server's crontab in the same change (see Server).
 - The project's Python is `.venv/` (`source .venv/bin/activate`), with the project installed in editable mode (`pip install -e .` from `pyproject.toml`), so `utils` and `strategies` import from any folder. Never add `sys.path` hacks. New top-level packages go in `packages` in `pyproject.toml`, then reinstall.
@@ -56,8 +58,8 @@ Keep the project this small:
 Strategies run unattended on an Oracle Cloud Always Free Ubuntu server: `ssh algotrade`, project in `~/algotrade`, clock in IST. Code reaches it through GitHub: commit and push here, then `git pull` there. Work also happens on the server, so check `git status` there and get its changes pushed before restructuring anything.
 
 `crontab -l` on the server runs this Monday to Friday, from `~/algotrade` with `.venv/bin/python`:
-- 09:05 `strategies/contrarian_liquidity_options_strategy/contrarian_liquidity_options_strategy.py`: paper only, stops by itself at 15:30 (added 14 Dec 2026)
-- 09:10 `strategies/price_alerts/price_alerts.py`
+- 09:05 `strategies/contrarian_liquidity_options_strategy/main.py`: paper only, stops by itself at 15:30 (added 14 Dec 2026)
+- 09:10 `strategies/price_alerts/main.py`: currently commented out (paused)
 
 The Fyers login (08:45, `-m utils.brokers.fyers`) and `orb_alerts` (09:00) jobs were removed on 13 Dec 2026; their lines are in `~/crontab.bak.20261213-1742` on the server.
 
@@ -87,7 +89,7 @@ This code can trade a live account with real money.
 ## Learnings
 
 - Broker APIs return empty lists when there's nothing to show (no positions today, no holdings). `pd.DataFrame([])` has no columns, so check `df.empty` before selecting columns.
-- Kite and Dhan access tokens expire daily. Dhan reports this as `DH-901 Invalid_Authentication`; ask the user to refresh the token rather than debugging the code.
+- Kite and Dhan access tokens expire daily. Broker `login(fresh=True)` bypasses the cached client; Dhan uses PIN/TOTP and saves its daily token privately in data/dhan/. Data access still requires an active plan.
 - The Kite API app is on the free Personal plan: `ltp`, `quote`, `ohlc` and historical data raise `PermissionException: Insufficient permission`. Holdings, positions and orders work, and `holdings()` includes a live `last_price`.
 - Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.brokers.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.
 - Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` and `strategies` instead.

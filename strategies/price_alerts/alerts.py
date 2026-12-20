@@ -6,7 +6,7 @@ so a changed level counts as a new one and is watched again.
 
 from datetime import datetime
 
-from utils.brokers.kite import holding_quantity
+from utils.brokers.api import holding_quantity
 from utils.notifications.telegram import MAX_LENGTH
 
 # kind -> (alert title, name in messages, short name in the summary)
@@ -78,30 +78,40 @@ def rupees(amount, sign=False):
 
 
 def holdings_summary(holdings):
-    """Return kite.holdings() as short text (for Telegram or logs): totals, then one line per stock."""
+    """Normalized holdings as text; never invent prices a broker does not supply."""
     lines, invested, value, today = [], 0, 0, 0
+    missing_prices = missing_change = False
     for h in sorted(holdings, key=lambda h: h['tradingsymbol']):
         qty = holding_quantity(h)
         if not qty:
             continue
         cost = qty * h['average_price']
         invested += cost
+        if h['last_price'] is None:
+            missing_prices = True
+            lines.append(f"{h['tradingsymbol']} ×{qty}  average {h['average_price']:,.2f} · live price unavailable")
+            continue
         value += qty * h['last_price']
-        today += qty * h['day_change']
+        missing_change |= h['day_change'] is None
+        today += qty * (h['day_change'] or 0)
         pnl = (h['last_price'] / h['average_price'] - 1) * 100 if h['average_price'] else 0
-        lines.append(f"{h['tradingsymbol']} ×{qty}  {h['last_price']:,.2f}  P&L {pnl:+.1f}%  today {h['day_change_percentage']:+.1f}%")
+        change = f"{h['day_change_percentage']:+.1f}%" if h['day_change_percentage'] is not None else 'unavailable'
+        lines.append(f"{h['tradingsymbol']} ×{qty}  {h['last_price']:,.2f}  P&L {pnl:+.1f}%  today {change}")
 
     if not lines:
         return 'No holdings'
+    if missing_prices:
+        return '\n'.join([f'Invested {rupees(invested)} · Total valuation unavailable (missing prices)'] + lines)
     pnl = value - invested
     totals = [
         f'Invested {rupees(invested)} · Value {rupees(value)}',
-        f'P&L {rupees(pnl, sign=True)} ({pnl / invested * 100 if invested else 0:+.1f}%) · Today {rupees(today, sign=True)}',
+        f'P&L {rupees(pnl, sign=True)} ({pnl / invested * 100 if invested else 0:+.1f}%) · Today '
+        + ('unavailable' if missing_change else rupees(today, sign=True)),
     ]
     return '\n'.join(totals + lines)
 
 
-def day_summary(reason, watchlist, alerts_today, done, prices, holdings):
+def day_summary(reason, watchlist, alerts_today, done, prices, holdings, broker='kite'):
     """End-of-day Telegram text: today's alerts, stocks still being watched, stocks done, and the holdings text."""
     watching = [s for s in watchlist if open_levels(s, done)]
     finished = [s for s in watchlist if not open_levels(s, done)]
@@ -113,7 +123,8 @@ def day_summary(reason, watchlist, alerts_today, done, prices, holdings):
             'Done, every level has alerted (change a level to watch it again, or remove the row):\n'
             + '\n'.join(watch_line(s, prices.get(s['symbol']), done) for s in finished)
         )
-    parts.append('💼 Zerodha holdings:\n' + holdings)
+    label = {'kite': 'Zerodha', 'dhan': 'Dhan', 'fyers': 'Fyers'}[broker]
+    parts.append(f'💼 {label} holdings:\n' + holdings)
 
     text = '\n\n'.join(parts)
     return text if len(text) <= MAX_LENGTH else text[:MAX_LENGTH - 1] + '…'

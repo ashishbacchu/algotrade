@@ -8,12 +8,11 @@ Our addition, not in the PDF: stock options are physically settled, so an open p
 EXPIRY_EXIT on the last trading day before its expiry, and a warning goes out the day before that.
 """
 
-from datetime import time as clock
 from datetime import timedelta
 
 from strategies.contrarian_liquidity_options_strategy.detection import (
     BUY,
-    PARAMS,
+    parameters,
     atm_strike,
     barrier_hit,
     choose_expiry,
@@ -23,11 +22,11 @@ from strategies.contrarian_liquidity_options_strategy.detection import (
 )
 from strategies.contrarian_liquidity_options_strategy.universe import option_contracts, option_expiries
 
-EXPIRY_EXIT = clock(15, 15)
 
 
-def choose_option(master, stock, direction, cash_price, today, p=PARAMS):
+def choose_option(master, stock, direction, cash_price, today, p=None):
     """The option to name: {'type', 'expiry', 'strike', 'symbol', 'lot', 'otm_strike', 'otm_symbol'}, or None."""
+    p = parameters(p)
     opt = option_type(direction)
     expiry = choose_expiry(option_expiries(master, stock), today, p)
     if expiry is None:
@@ -41,8 +40,9 @@ def choose_option(master, stock, direction, cash_price, today, p=PARAMS):
             'otm_strike': otm, 'otm_symbol': contracts[otm][0] if otm is not None else None}
 
 
-def open_position(stock, record, option, premium, fut_symbol, fut_price, now, p=PARAMS):
+def open_position(stock, record, option, premium, fut_symbol, fut_price, now, p=None):
     """The paper position as a row to save."""
+    p = parameters(p)
     target, stop = futures_barriers(fut_price, record.direction, p)
     return {
         'position_id': f'{now:%Y-%m-%d}-{stock}', 'stock': stock, 'direction': record.direction,
@@ -98,6 +98,9 @@ def exit_text(position, reason, fut_price, premium):
             f"Premium ₹{premium:,.2f} (paid ₹{position['entry_premium']:,.2f}): ₹{rupees:+,.0f} per lot ({pct:+.1f}%).")
 
 
-def expiry_warning_text(position, exit_day):
+def expiry_warning_text(position, exit_day, expiry_exit=None):
+    if expiry_exit is None:
+        from strategies.contrarian_liquidity_options_strategy.main import EXPIRY_EXIT
+        expiry_exit = EXPIRY_EXIT
     return (f"⏰ {position['stock']} {position['strike']:g} {position['type']} expires {position['expiry']} and is still "
-            f"open. The paper trade closes at {EXPIRY_EXIT:%H:%M} on {exit_day:%d %b} unless the future reaches a barrier first.")
+            f"open. The paper trade closes at {expiry_exit:%H:%M} on {exit_day:%d %b} unless the future reaches a barrier first.")

@@ -1,7 +1,7 @@
 """Contrarian Liquidity Options: the strategy document's decision rules as pure functions. No orders.
 
 Source: contrarian_liquidity_options_strategy_details.pdf (v3.0, 28 Sep 2026) in this folder. Section and
-equation numbers in comments refer to it; parameter values are its Appendix A (PARAMS below).
+equation numbers in comments refer to it; parameter values are its Appendix A (PARAMS in main.py).
 
 Covered: detection (section 5, the document's 4.1-4.9), admission (4.10), signal gates (5.1), option
 selection (3.6-3.8) and the companion futures barriers that exit the option (8.1, θ59/θ60).
@@ -18,61 +18,16 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 
-PARAMS = {
-    # Large-order streams (2.3)
-    'large_quantile': 0.85,  # θ1
-    'quantile_min_observations': 150_000,  # θ2
-    # Cumulative imbalance path (4.1-4.5)
-    'primary_threshold': 12,  # θ3
-    'secondary_level': 7,  # θ4
-    'dead_band': 3,  # θ5
-    'min_series_length': 14,  # θ6
-    'one_sided_floor': 0.70,  # θ7
-    'retracement_ceiling': 35,  # θ8, percent
-    'monotonicity_floor': 0.55,  # θ9
-    'zero_crossing_allowance': 4,  # θ10
-    'major_reversal_allowance': 4,  # θ11
-    'major_reversal_magnitude': 3.5,  # θ12
-    'smoothness_floor': 0.35,  # θ13
-    'zero_crossing_half_band': 0.8,  # θ14
-    'onset_level': 4,  # θ15
-    'smoothness_scale': 3,  # θ16
-    'opposition_floor': 6,  # θ17
-    'overcome_multiplier': 8,  # θ18
-    'small_opposition_ceiling': 12,  # θ19
-    'alt_overcome_multiplier': 3,  # θ20
-    'min_paired_length': 8,  # θ21
-    # Stock-futures book and participation (4.7)
-    'book_upper': 1.25,  # θ22
-    'book_lower': 0.78,  # θ23
-    'recency_tilt': 1.5,  # θ24
-    'alignment_grace_min': 12,  # θ25
-    'participation_floor': 0.18,  # θ26
-    'participation_pace': 2,  # θ27
-    'participation_lookback_days': 30,  # θ28
-    'participation_window_min': 25,  # θ29
-    # NIFTY futures regime (4.8)
-    'index_dominance': 6,  # θ30
-    'index_min_observations': 5,  # θ31
-    # Admission (4.10)
-    'strength_admit': 72,  # θ32
-    'strength_tolerance': 68,  # θ33
-    'lenient_long': 0.85,  # θ34
-    'lenient_short': 1.18,  # θ35
-    # Gates (5.1)
-    'price_band_pct': 7,  # θ36
-    'slots_per_direction': 3,  # θ38
-    # Option and exit (3.6, 8.1)
-    'expiry_roll_days': 3,  # θ39
-    'futures_target': 0.013,  # θ59
-    'futures_stop': 0.021,  # θ60
-}
-
-MARKET_OPEN = time(9, 15)
-DECISION_END = time(11, 0)  # positions only from scans at or before 11:00 (2.1)
-SESSION_MINUTES = 375  # 09:15-15:30
 BULLISH, BEARISH, NEUTRAL = 'BULLISH', 'BEARISH', 'NEUTRAL'
 BUY, SELL = 'BUY', 'SELL'
+
+
+def parameters(p=None):
+    """Resolve current main.py defaults only at call time; explicit snapshots win."""
+    if p is None:
+        from strategies.contrarian_liquidity_options_strategy.main import rule_parameters
+        return rule_parameters()
+    return p
 
 
 # ─── 4.1 Venue cumulative imbalance process ─────────────────────────────────────────────────────
@@ -117,8 +72,9 @@ def cumulate(times, bids, asks):
 
 # ─── 4.2 First-crossing direction ───────────────────────────────────────────────────────────────
 
-def first_crossing(C, p=PARAMS):
+def first_crossing(C, p=None):
     """Definition 4.1: (direction δ, dominant extreme C^dom, crossed) where crossed says ±θ3 was reached."""
+    p = parameters(p)
     if not C:
         return NEUTRAL, 0.0, False
     th = p['primary_threshold']
@@ -137,15 +93,17 @@ def first_crossing(C, p=PARAMS):
     return NEUTRAL, extreme, False
 
 
-def peak(C, p=PARAMS):
+def peak(C, p=None):
     """|C^v|^pk for the strength map (4.9): the extreme on the first-crossing side, else the larger extreme."""
+    p = parameters(p)
     if not C:
         return 0.0
     return abs(first_crossing(C, p)[1])
 
 
-def direction_of(c, p=PARAMS):
+def direction_of(c, p=None):
     """(4.8) dir(c) with the dead-band θ5."""
+    p = parameters(p)
     if c > p['dead_band']:
         return BULLISH
     if c < -p['dead_band']:
@@ -165,8 +123,9 @@ class ShapeStats:
     reversals: int
 
 
-def shape_stats(C, sigma, p=PARAMS):
+def shape_stats(C, sigma, p=None):
     """Online statistics (4.3)-(4.6) and Definitions 4.2-4.3 for every prefix: a list of ShapeStats, one per k."""
+    p = parameters(p)
     out = []
     on_side = up_steps = 0
     extreme = None  # running σ-extreme M
@@ -232,13 +191,15 @@ def shape_stats(C, sigma, p=PARAMS):
     return out
 
 
-def onset_index(C, sigma, p=PARAMS):
+def onset_index(C, sigma, p=None):
     """Definition 4.4: first k ≥ 2 (one-based) with σ·C_k > θ15, as a zero-based index; 0 if none."""
+    p = parameters(p)
     return next((k for k in range(1, len(C)) if sigma * C[k] > p['onset_level']), 0)
 
 
-def series_instant(C, sigma, p=PARAMS):
+def series_instant(C, sigma, p=None):
     """Definition 4.5 / (4.7): zero-based index k* of the series signal instant, or None."""
+    p = parameters(p)
     stats = shape_stats(C, sigma, p)
     onset = onset_index(C, sigma, p)
     for k in range(max(p['min_series_length'] - 1, onset), len(C)):
@@ -253,11 +214,12 @@ def series_instant(C, sigma, p=PARAMS):
 
 # ─── 4.5 Joint cross-venue instant and the overcome test ────────────────────────────────────────
 
-def joint_instant(spot, fut, p=PARAMS):
+def joint_instant(spot, fut, p=None):
     """(4.9)-(4.11): (τ**, overcome passed, O, A); τ** is None if the venues never jointly qualify.
 
     INTERPRETATION: before a venue's first observation its carried value is 0 (C starts at zero).
     """
+    p = parameters(p)
     events = sorted({*spot.times, *fut.times})
     si = fi = 0
     cs = cf = 0.0
@@ -284,8 +246,9 @@ def joint_instant(spot, fut, p=PARAMS):
 
 # ─── 4.7 Futures-book alignment and participation ───────────────────────────────────────────────
 
-def weighted_ratio(snapshots, until, day_start, p=PARAMS):
+def weighted_ratio(snapshots, until, day_start, p=None):
     """(4.12): recency-weighted average of book ratios r over [09:15, until]; 1 (neutral) with no snapshot."""
+    p = parameters(p)
     window = [r for when, r in snapshots if day_start <= when <= until]
     n = len(window)
     if not n:
@@ -296,16 +259,18 @@ def weighted_ratio(snapshots, until, day_start, p=PARAMS):
     return sum(w * r for w, r in zip(weights, window, strict=True)) / sum(weights)
 
 
-def aligned(pressure, r, p=PARAMS):
+def aligned(pressure, r, p=None):
     """(4.13)."""
+    p = parameters(p)
     return (pressure == BULLISH and r > p['book_upper']) or (pressure == BEARISH and r < p['book_lower'])
 
 
-def alignment(pressure, snapshots, day_mean, tau, scan_time, day_start, p=PARAMS):
+def alignment(pressure, snapshots, day_mean, tau, scan_time, day_start, p=None):
     """Section 4.7 alignment stage: (passed, alignment instant or None, waited, r_sig).
 
     snapshots are (time, bid qty / ask qty) of the stock future's whole book, oldest first.
     """
+    p = parameters(p)
     usable = [(w, r) for w, r in snapshots if w <= scan_time]
     if usable:
         r_sig = min(usable, key=lambda s: abs((s[0] - tau).total_seconds()))[1]
@@ -321,17 +286,18 @@ def alignment(pressure, snapshots, day_mean, tau, scan_time, day_start, p=PARAMS
     return True, tau, False, None  # no book record at all: no condition
 
 
-def participation_instant(series, tau, scan_time, day_start, p=PARAMS):
+def participation_instant(series, tau, scan_time, day_start, p=None):
     """(4.14): first minute t_R ≥ ⌊τ*⌋ with R > θ26 and R > θ27·m/375, within θ29 of τ*; None otherwise.
 
     series is [(minute, R)] with R = cumulative cash volume / mean daily volume over θ28 sessions.
     """
+    p = parameters(p)
     floor_tau = tau.replace(second=0, microsecond=0)
     for when, r in series:
         if when < floor_tau or when > scan_time:
             continue
         m = max(1, int((when - day_start).total_seconds() // 60))
-        if r > p['participation_floor'] and r > p['participation_pace'] * m / SESSION_MINUTES:
+        if r > p['participation_floor'] and r > p['participation_pace'] * m / p['session_minutes']:
             gap = abs((when - tau).total_seconds()) / 60
             return when if gap <= p['participation_window_min'] else None
     return None
@@ -339,11 +305,12 @@ def participation_instant(series, tau, scan_time, day_start, p=PARAMS):
 
 # ─── 4.8 NIFTY futures large-order regime ───────────────────────────────────────────────────────
 
-def index_regime(nifty_N, p=PARAMS):
+def index_regime(nifty_N, p=None):
     """Definition 4.9 / (4.15): NSN in {BUY, SELL}, or None with no index points.
 
     nifty_N is the NIFTY futures cumulative net large-order quantity N(τ) for τ in [09:15, t_N].
     """
+    p = parameters(p)
     if not nifty_N:
         return None
     v = nifty_N[-1]
@@ -406,7 +373,7 @@ class Record:
     components: tuple
 
 
-def detect(symbol, scan_time, spot, fut, book, book_day_mean, participation, nifty, nifty_book=(), p=PARAMS):
+def detect(symbol, scan_time, spot, fut, book, book_day_mean, participation, nifty, nifty_book=(), p=None):
     """𝒜(s, t): (Record, None) if every detection stage passes, else (None, reason). Section 5, (14.1).
 
     spot, fut, nifty: VenuePath built only from observations visible at scan_time (stamped ≤ scan_time).
@@ -414,7 +381,8 @@ def detect(symbol, scan_time, spot, fut, book, book_day_mean, participation, nif
     participation: [(minute, R)]. nifty_book: NIFTY futures book ratios, for the diagnostic only.
     A None result leaves the symbol unconsumed (Definition 3.1); a Record consumes it for the day.
     """
-    day_start = datetime.combine(scan_time.date(), MARKET_OPEN)
+    p = parameters(p)
+    day_start = datetime.combine(scan_time.date(), p['market_open'])
     venues = {name: path for name, path in (('spot', spot), ('fut', fut)) if path is not None and len(path)}
     if not venues:
         return None, 'no large-order observations'
@@ -496,11 +464,12 @@ def _running_extreme(C, sigma):
 
 # ─── 4.10 Admission ─────────────────────────────────────────────────────────────────────────────
 
-def admit(x, p=PARAMS):
+def admit(x, p=None):
     """(4.17)-(4.18): (admitted, reason if not).
 
     INTERPRETATION: a record with no book ratio at all (r_sig None) cannot pass the corridor test.
     """
+    p = parameters(p)
     if x.nsn is None:
         return False, 'no index regime'
     if x.r_sig is None or p['book_lower'] < x.r_sig < p['book_upper']:
@@ -517,13 +486,14 @@ def admit(x, p=PARAMS):
 
 # ─── 5.1 Signal-level gates ─────────────────────────────────────────────────────────────────────
 
-def signal_gate(x, scan_time, slots_used, last_price, prev_close, excluded, p=PARAMS):
+def signal_gate(x, scan_time, slots_used, last_price, prev_close, excluded, p=None):
     """(5.1) for an admitted record: (pass, consumes a slot, reason). Trading-day check is the scheduler's.
 
     slots_used: {BUY: n, SELL: n} creation attempts so far in this scan (Definition 3.3).
     excluded: the sector exclusion set 𝔅 (Automobile & IT symbols).
     """
-    if scan_time.time() > DECISION_END:
+    p = parameters(p)
+    if scan_time.time() > p['decision_end']:
         return False, False, 'after 11:00'
     if slots_used.get(x.direction, 0) >= p['slots_per_direction']:
         return False, False, 'direction slots used'
@@ -543,8 +513,9 @@ def option_type(direction):
     return 'CE' if direction == BUY else 'PE'
 
 
-def choose_expiry(expiries, today, p=PARAMS):
+def choose_expiry(expiries, today, p=None):
     """(3.3): nearest listed expiry after today, or the next one if it is θ39 calendar days away or less."""
+    p = parameters(p)
     later = sorted(e for e in expiries if e > today)
     if not later:
         return None
@@ -569,8 +540,9 @@ def first_otm_strike(strikes, atm, opt_type):
 
 # ─── 8.1 Exit: the companion futures barriers ───────────────────────────────────────────────────
 
-def futures_barriers(entry_futures_price, direction, p=PARAMS):
+def futures_barriers(entry_futures_price, direction, p=None):
     """(target, stop) futures prices; the option is exited when the futures price reaches either (8.1, 17.2)."""
+    p = parameters(p)
     d = 1 if direction == BUY else -1
     return (entry_futures_price * (1 + d * p['futures_target']),
             entry_futures_price * (1 - d * p['futures_stop']))

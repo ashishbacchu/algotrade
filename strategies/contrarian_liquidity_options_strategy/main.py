@@ -1,5 +1,8 @@
 """Contrarian liquidity options, paper only: records the order books and sends Telegram alerts. No orders are placed.
 
+Control this strategy here: BROKER, inputs, session/recorder settings and every PARAMS threshold below.
+The normalized derivatives master and depth feed currently support Fyers only; unsupported brokers fail before login.
+
 The strategy is contrarian_liquidity_options_strategy_details.pdf in this folder. Each trading day it watches the most
 traded F&O stocks (cash and futures books) and NIFTY futures through the Fyers live feed, and:
 1. Records large resting orders, futures book ratios and cash volume (recorder.py), and size histograms that teach
@@ -27,13 +30,13 @@ Each run writes data/contrarian_liquidity_options_strategy/<start time>.log and 
     positions     paper entries;  exits: paper exits
 
 Run it from the project root (it logs in to Fyers itself):
-    .venv/bin/python strategies/contrarian_liquidity_options_strategy/contrarian_liquidity_options_strategy.py
-    .venv/bin/python strategies/contrarian_liquidity_options_strategy/contrarian_liquidity_options_strategy.py --check
+    .venv/bin/python strategies/contrarian_liquidity_options_strategy/main.py
+    .venv/bin/python strategies/contrarian_liquidity_options_strategy/main.py --check
 --check connects for CHECK_SECONDS, reports what the feed sent, and exits: use it to test the setup any time.
 
 On the server, a cron job like this starts it at 09:05 IST on weekdays (setup takes about 2 minutes) and the script
 stops by itself at 15:30:
-    5 9 * * 1-5 cd /home/ubuntu/algotrade && mkdir -p data && /usr/bin/flock -n /tmp/contrarian.lock /usr/bin/timeout 400m .venv/bin/python strategies/contrarian_liquidity_options_strategy/contrarian_liquidity_options_strategy.py >> data/cron.log 2>&1
+    5 9 * * 1-5 cd /home/ubuntu/algotrade && mkdir -p data && /usr/bin/flock -n /tmp/contrarian.lock /usr/bin/timeout 400m .venv/bin/python strategies/contrarian_liquidity_options_strategy/main.py >> data/cron.log 2>&1
 """
 
 import argparse
@@ -42,14 +45,13 @@ import queue
 import time
 from datetime import date, datetime, timedelta
 from datetime import time as clock
+from pathlib import Path
 
 import pandas as pd
 
-from strategies.contrarian_liquidity_options_strategy.detection import DECISION_END, PARAMS
-from strategies.contrarian_liquidity_options_strategy.recorder import HISTORY_SESSIONS, Recorder, minute_of, thresholds
+from strategies.contrarian_liquidity_options_strategy.recorder import Recorder, minute_of, thresholds
 from strategies.contrarian_liquidity_options_strategy.scan import scan
 from strategies.contrarian_liquidity_options_strategy.trades import (
-    EXPIRY_EXIT,
     choose_option,
     entry_text,
     exit_reason,
@@ -59,7 +61,6 @@ from strategies.contrarian_liquidity_options_strategy.trades import (
     open_position,
 )
 from strategies.contrarian_liquidity_options_strategy.universe import (
-    INDEX,
     fits,
     index_future,
     load_excluded,
@@ -67,19 +68,88 @@ from strategies.contrarian_liquidity_options_strategy.universe import (
     pick_universe,
     symbols_needed,
 )
-from utils.brokers import fyers
+from utils.brokers.api import get_broker, require
 from utils.core.run import query, start_run, try_record
 from utils.notifications.telegram import send_message, try_send
+
+BROKER = 'fyers'  # currently the only implemented normalized depth-feed / derivatives-master adapter
+INDEX = 'NIFTY'
+EXCLUDED = Path(__file__).with_name('excluded.csv')
+MARKET_OPEN = clock(9, 15)
+DECISION_END = clock(11, 0)  # only one paper pick per day, no entries after this time
+EXPIRY_EXIT = clock(15, 15)
+BOOK_EVERY = 30  # seconds between futures book-ratio samples
+BUCKET = 1.05  # histogram bucket ratio; historical rows must use the same ratio
+HISTORY_SESSIONS = 20
+HISTORY_LOOKBACK_DAYS = 45
+SCAN_EVERY_MINUTES = 2
+FEED_POLL_SECONDS = 0.5
+FEED_BATCH_SIZE = 10_000
+
+PARAMS = {
+    # Large-order streams (2.3)
+    'large_quantile': 0.85,  # θ1
+    'quantile_min_observations': 150_000,  # θ2
+    # Cumulative imbalance path (4.1-4.5)
+    'primary_threshold': 12,  # θ3
+    'secondary_level': 7,  # θ4
+    'dead_band': 3,  # θ5
+    'min_series_length': 14,  # θ6
+    'one_sided_floor': 0.70,  # θ7
+    'retracement_ceiling': 35,  # θ8, percent
+    'monotonicity_floor': 0.55,  # θ9
+    'zero_crossing_allowance': 4,  # θ10
+    'major_reversal_allowance': 4,  # θ11
+    'major_reversal_magnitude': 3.5,  # θ12
+    'smoothness_floor': 0.35,  # θ13
+    'zero_crossing_half_band': 0.8,  # θ14
+    'onset_level': 4,  # θ15
+    'smoothness_scale': 3,  # θ16
+    'opposition_floor': 6,  # θ17
+    'overcome_multiplier': 8,  # θ18
+    'small_opposition_ceiling': 12,  # θ19
+    'alt_overcome_multiplier': 3,  # θ20
+    'min_paired_length': 8,  # θ21
+    # Stock-futures book and participation (4.7)
+    'book_upper': 1.25,  # θ22
+    'book_lower': 0.78,  # θ23
+    'recency_tilt': 1.5,  # θ24
+    'alignment_grace_min': 12,  # θ25
+    'participation_floor': 0.18,  # θ26
+    'participation_pace': 2,  # θ27
+    'participation_lookback_days': 30,  # θ28
+    'participation_window_min': 25,  # θ29
+    # NIFTY futures regime (4.8)
+    'index_dominance': 6,  # θ30
+    'index_min_observations': 5,  # θ31
+    # Admission (4.10)
+    'strength_admit': 72,  # θ32
+    'strength_tolerance': 68,  # θ33
+    'lenient_long': 0.85,  # θ34
+    'lenient_short': 1.18,  # θ35
+    # Gates (5.1)
+    'price_band_pct': 7,  # θ36
+    'slots_per_direction': 3,  # θ38
+    # Option and exit (3.6, 8.1)
+    'expiry_roll_days': 3,  # θ39
+    'futures_target': 0.013,  # θ59
+    'futures_stop': 0.021,  # θ60
+}
 
 STRATEGY = 'contrarian_liquidity_options_strategy'  # names its folder in data/
 FEED_SYMBOL_LIMIT = 100  # Fyers Standard plan; 5,000 on Prime (then raise it to fit every F&O stock)
 SCAN_START, SCAN_END = clock(9, 16), clock(12, 58)  # scans: every even minute (2.1)
 MARKET_CLOSE = clock(15, 30)
 HIST_EVERY = 60  # minutes between saves of the size histograms (counts since the last save)
-VOLUME_DAYS = 30  # θ28: sessions in the mean daily volume
 CHECK_SECONDS = 60
 
 log = logging.getLogger(STRATEGY)
+
+
+def rule_parameters():
+    """One snapshot for detection, option selection and exit barriers."""
+    return {**PARAMS, "market_open": MARKET_OPEN, "decision_end": DECISION_END, "index": INDEX,
+            "session_minutes": (MARKET_CLOSE.hour * 60 + MARKET_CLOSE.minute) - (MARKET_OPEN.hour * 60 + MARKET_OPEN.minute)}
 
 
 def is_trading_day(day):
@@ -92,10 +162,11 @@ class Session:
     are passed in, so a whole day can be replayed offline in tests."""
 
     def __init__(self, universe, index_symbol, master, large_size, mean_volume, excluded, positions, picked_today,
-                 today, save, send, last_price, consumed=()):
+                 today, save, send, last_price, consumed=(), p=None):
+        self.p = rule_parameters() if p is None else p
         instruments = {s[venue]: (s['stock'], venue) for s in universe for venue in ('spot', 'fut')}
         instruments[index_symbol] = (INDEX, 'fut')
-        self.recorder = Recorder(instruments, large_size)
+        self.recorder = Recorder(instruments, large_size, bucket_base=BUCKET, book_every=BOOK_EVERY)
         self.universe, self.master, self.today = universe, master, today
         self.mean_volume, self.excluded = mean_volume, excluded
         self.positions = {p['position_id']: p for p in positions}  # open paper trades, from any day
@@ -134,12 +205,12 @@ class Session:
                 self.save(table, rows)
         if (minute.hour * 60 + minute.minute) % HIST_EVERY == 0:
             self.save('size_hist', self.recorder.histogram_rows(now))
-        if minute.minute % 2 == 0 and SCAN_START <= minute.time() <= SCAN_END and self.recorder.large_size:
+        if minute.minute % SCAN_EVERY_MINUTES == 0 and SCAN_START <= minute.time() <= SCAN_END and self.recorder.large_size:
             self.scan(minute)
         self.expiry_exits(now)
 
     def scan(self, scan_time):
-        formed, eligible = scan(self.recorder, self.universe, scan_time, self.consumed, self.excluded, self.mean_volume)
+        formed, eligible = scan(self.recorder, self.universe, scan_time, self.consumed, self.excluded, self.mean_volume, p=self.p)
         self.formed += len(formed)
         for s, record, why in formed:
             log.info('%s record %s %s, strength %.1f: %s', s['stock'], record.pressure, record.direction,
@@ -161,7 +232,7 @@ class Session:
         if any(p['stock'] == s['stock'] for p in self.positions.values()):
             return False  # an open option on this underlying already
         cash = self.recorder.quotes.get(s['spot'], {}).get('ltp')
-        option = choose_option(self.master, s['stock'], record.direction, cash, self.today) if cash else None
+        option = choose_option(self.master, s['stock'], record.direction, cash, self.today, p=self.p) if cash else None
         if option is None:
             log.warning('%s: no option to name (cash price %s)', s['stock'], cash)
             return False
@@ -175,7 +246,7 @@ class Session:
             return False
         if not premium or not fut_price:
             return False
-        position = open_position(s['stock'], record, option, premium, future, fut_price, now)
+        position = open_position(s['stock'], record, option, premium, future, fut_price, now, p=self.p)
         self.positions[position['position_id']] = position
         self.picked = True
         self.save('positions', position)
@@ -209,7 +280,7 @@ class Session:
                 self.close(position, 'expiry', None, now)
             elif now.date() == last_trading_day_before(exit_day, is_trading_day) and position['position_id'] not in self.warned:
                 self.warned.add(position['position_id'])
-                self.send(expiry_warning_text(position, exit_day))
+                self.send(expiry_warning_text(position, exit_day, expiry_exit=EXPIRY_EXIT))
 
     def close(self, position, reason, fut_price, now):
         try:
@@ -253,16 +324,18 @@ def parse_time(text):
     return datetime.strptime(text, '%Y-%m-%d %H:%M:%S')
 
 
-def mean_daily_volumes(universe, today):
-    """{stock: mean cash volume over the last VOLUME_DAYS sessions}, from Fyers daily candles (cached)."""
+def mean_daily_volumes(universe, today, broker=None):
+    """{stock: mean cash volume over the last volume_days sessions}, from Fyers daily candles (cached)."""
+    broker = broker or get_broker(BROKER)
+    volume_days = PARAMS['participation_lookback_days']
     out = {}
     for s in universe:
         try:
-            df = fyers.candles(s['spot'], 'D', today - timedelta(days=2 * VOLUME_DAYS), today - timedelta(days=1))
+            df = broker.candles(s['spot'], 'D', today - timedelta(days=2 * volume_days), today - timedelta(days=1))
         except RuntimeError as e:
             log.warning('%s daily volume: %s', s['stock'], e)
             continue
-        volumes = df['volume'].tail(VOLUME_DAYS) if not df.empty else []
+        volumes = df['volume'].tail(volume_days) if not df.empty else []
         if len(volumes):
             out[s['stock']] = float(pd.Series(volumes).mean())
     return out
@@ -270,11 +343,11 @@ def mean_daily_volumes(universe, today):
 
 def large_order_sizes(today):
     """Thresholds from the size histograms of the last HISTORY_SESSIONS sessions before today."""
-    since = today - timedelta(days=45)  # comfortably more than HISTORY_SESSIONS trading days
-    rows = query(STRATEGY, 'SELECT day, stock, venue, side, bucket, count FROM size_hist WHERE day >= ? AND day < ?',
+    since = today - timedelta(days=HISTORY_LOOKBACK_DAYS)  # comfortably more than HISTORY_SESSIONS trading days
+    rows = query(STRATEGY, 'SELECT * FROM size_hist WHERE day >= ? AND day < ?',
                  (f'{since}', f'{today}'))
     recent = sorted({r['day'] for r in rows})[-HISTORY_SESSIONS:]
-    return thresholds([r for r in rows if r['day'] in recent], PARAMS['large_quantile'], PARAMS['quantile_min_observations'])
+    return thresholds([r for r in rows if r['day'] in recent], PARAMS['large_quantile'], PARAMS['quantile_min_observations'], bucket_base=BUCKET)
 
 
 def open_positions():
@@ -286,25 +359,27 @@ def todays(table, today, column='time'):
     return [r for r in query(STRATEGY, f'SELECT * FROM {table}') if str(r.get(column, '')).startswith(f'{today}')]
 
 
-def build_session(run_id, today):
-    master = fyers.symbol_master('NSE_FO')
-    excluded = load_excluded()
+def build_session(run_id, today, broker=None):
+    broker = broker or get_broker(BROKER)
+    require(broker, 'candles', 'quotes', 'symbol_master', 'live_feed')
+    master = broker.symbol_master('NSE_FO')
+    excluded = load_excluded(EXCLUDED)
     futures = nearest_futures(master, today)
     candidates = [row['symbol'] for stock, row in futures.items() if stock not in excluded]
-    traded = {sym: q.get('lp', 0) * q.get('volume', 0) for sym, q in fyers.quotes(candidates).items()}
+    traded = {sym: q.get('lp', 0) * q.get('volume', 0) for sym, q in broker.quotes(candidates).items()}
     universe = pick_universe(master, today, excluded, fits(len(candidates), FEED_SYMBOL_LIMIT), traded)
-    index_symbol = index_future(master, today)
+    index_symbol = index_future(master, today, index=INDEX)
     try_record(STRATEGY, run_id, 'universe', [{**s, 'fut_expiry': s['fut_expiry'].isoformat()} for s in universe])
 
     def save(table, rows):
         try_record(STRATEGY, run_id, table, rows)
 
     def last_price(symbol):
-        return fyers.quotes([symbol]).get(symbol, {}).get('lp')
+        return broker.quotes([symbol]).get(symbol, {}).get('lp')
 
     positions = open_positions()
     session = Session(
-        universe, index_symbol, master, large_order_sizes(today), mean_daily_volumes(universe, today), excluded,
+        universe, index_symbol, master, large_order_sizes(today), mean_daily_volumes(universe, today, broker), excluded,
         positions, picked_today=any(p['entry_time'].startswith(f'{today}') for p in query(STRATEGY, 'SELECT * FROM positions')),
         today=today, save=save, send=try_send, last_price=last_price,
         consumed={r['stock'] for r in query(STRATEGY, 'SELECT stock, scan_time FROM records') if r['run_id'][:10] == f'{today}'},
@@ -321,9 +396,12 @@ def main():
     run_id = start_run(STRATEGY)
     today = date.today()
     try_record(STRATEGY, run_id, 'runs', {'event': 'check' if args.check else 'started'})
-    session, (depth_symbols, quote_symbols) = build_session(run_id, today)
+    broker = get_broker(BROKER)
+    require(broker, 'candles', 'quotes', 'symbol_master', 'live_feed')
+    broker.login()
+    session, (depth_symbols, quote_symbols) = build_session(run_id, today, broker)
     messages, errors = queue.Queue(), []
-    feed = fyers.live_feed(depth_symbols, quote_symbols, lambda m: messages.put(('depth', m)),
+    feed = broker.live_feed(depth_symbols, quote_symbols, lambda m: messages.put(('depth', m)),
                            lambda m: messages.put(('quote', m)), lambda e: errors.append(e) or log.warning('Feed: %s', e))
     ready = len(session.recorder.large_size)
     log.info('Watching %d stocks (%d feed symbols); thresholds for %d book sides', len(session.universe),
@@ -339,8 +417,8 @@ def main():
         while datetime.now() < stop_at:
             batch = []
             try:
-                batch.append(messages.get(timeout=0.5))
-                while len(batch) < 10_000:  # everything waiting, stamped with one arrival time
+                batch.append(messages.get(timeout=FEED_POLL_SECONDS))
+                while len(batch) < FEED_BATCH_SIZE:  # everything waiting, stamped with one arrival time
                     batch.append(messages.get_nowait())
             except queue.Empty:
                 pass

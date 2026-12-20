@@ -5,7 +5,7 @@ description: Use when adding a new broker (Upstox, Angel One, Fyers, etc.) to th
 
 # Broker integration in algotrade
 
-Every broker gets one module in `utils/` that returns a logged-in client, plus the broker's data (for example `utils/brokers/fyers.py`: `login()` and `candles()`). That module is infrastructure only: anything about one strategy's logic belongs in that strategy's folder. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
+Every broker gets one module in `utils/brokers/` that returns a logged-in client, plus the broker's data (for example `utils/brokers/fyers.py`: `login()` and `candles()`). That module is infrastructure only: anything about one strategy's logic belongs in that strategy's folder. Notebooks and strategies only import it. See "Project layout" in `AGENTS.md` for the folder structure.
 
 ## Adding a broker
 
@@ -26,7 +26,7 @@ from utils.core.env import load_env
 REQUIRED_KEYS = ['UPSTOX_API_KEY', 'UPSTOX_API_SECRET']
 
 
-def login():
+def login(fresh=False):
     """Return a logged-in Upstox client."""
     env = load_env(REQUIRED_KEYS)
     ...
@@ -38,12 +38,16 @@ def login():
 
 ## Notebooks and strategies
 
-Each strategy idea gets its own folder, `strategies/<name>/`, with a practice notebook `<name>.ipynb` and, once it's built, its main file `<name>.py` (see `AGENTS.md`). Both stay thin on broker code. The setup is just:
+Each strategy idea gets its own folder, `strategies/<name>/`, with a practice notebook `<name>.ipynb` and, once it's built, its main file `main.py` (see `AGENTS.md`). All strategy constants live at the top of main.py; helper functions receive settings explicitly. Keep broker SDK details in the broker module. Every broker implements the signatures and normalized shapes documented in utils/brokers/api.py, declares CAPABILITIES, and raises NotImplementedError for unimplemented adapters. Do not silently fall back to another broker. The setup is just:
 
 ```python
-from utils.brokers.kite import login
+from utils.brokers.api import get_broker, require
 
-kite = login()
+BROKER = 'kite'  # strategy setting at the top of main.py
+broker = get_broker(BROKER)
+require(broker, 'holdings')
+broker.login()
+rows = broker.holdings()
 ```
 
 Wrong: `sys.path.insert(...)`, finding the project root, or reading `.env` in the notebook. The editable install (`pip install -e .`) already makes `utils` and `strategies` importable, and Jupyter runs from the notebook's own folder, so relative paths like `Path('.env')` break.

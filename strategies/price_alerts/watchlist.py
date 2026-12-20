@@ -6,9 +6,7 @@ with # to pause it.
 """
 
 import csv
-from pathlib import Path
 
-WATCHLIST = Path(__file__).with_name('watchlist.csv')
 COLUMNS = ['symbol', 'term', 'entry', 'target', 'stop_loss']
 
 
