@@ -3,7 +3,7 @@
 core/           env.py       load_env(): credentials from .env; ROOT, the project folder
                 run.py       start_run(), record(), try_record(), query(): each run's log and SQLite database in data/<strategy>/
 brokers/        kite.py      Zerodha: login(), holding_quantity()
-                dhan.py      Dhan: login()
+                dhan.py      Dhan: login() (PIN + TOTP, token saved in data/dhan/ for its 24 hours)
                 fyers.py     Fyers: login(), candles() (cached in data/fyers/), quotes(), symbol_master(), live_feed()
 market_data/    yahoo.py     get_price(), candles(): free, no login, when a broker can't quote
 notifications/  telegram.py  send_message(), try_send(), read_messages(), find_chat_ids(), last_update_id()
