@@ -4,7 +4,7 @@ core/           env.py       load_env(): credentials from .env; ROOT, the projec
                 run.py       start_run(), record(), try_record(), query(): each run's log and SQLite database in data/strategies/<strategy>/
 brokers/        api.py       get_broker(), require(), holding_quantity(): selector and shared read-only contract
                 kite.py      login(fresh=False), symbol(), holdings(), quotes(), candles(); holding_quantity() for raw SDK rows
-                dhan.py      login(fresh=False), symbol(), holdings(), quotes(), candles(); PIN/TOTP token cache in data/historical/dhan/
+                dhan.py      login(fresh=False), profile(fresh=False), symbol(), holdings(), quotes(), candles(); PIN/TOTP token cache in data/historical/dhan/
                 fyers.py     login(fresh=False), symbol(), holdings(), quotes(), candles(), symbol_master(), live_feed()
                 All expose symbol_master()/live_feed(); Kite/Dhan explicitly reject these unimplemented adapters.
 market_data/    yahoo.py     get_price(), candles(): free, no login, when a broker can't quote

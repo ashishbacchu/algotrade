@@ -1,4 +1,4 @@
-"""Dhan login, using credentials from the project's .env.
+"""Dhan login and account profile, using credentials from the project's .env.
 
 Needs these keys in .env:
     DHAN_CLIENT_ID, DHAN_PIN, DHAN_TOTP_SECRET
@@ -32,6 +32,7 @@ TOKEN_FILE = FOLDER / 'token.json'
 TOKEN_URL = 'https://auth.dhan.co/app/generateAccessToken'
 PROFILE_URL = 'https://api.dhan.co/v2/profile'
 RENEW_BEFORE = timedelta(minutes=15)  # make a new token this long before the saved one expires
+TIMEOUT = 15
 
 _client = None
 CAPABILITIES = frozenset({'holdings', 'quotes', 'candles'})
@@ -164,7 +165,7 @@ def _token(fresh):
 
     totp = pyotp.TOTP(env['DHAN_TOTP_SECRET']).now()
     try:
-        response = requests.post(TOKEN_URL, timeout=15,
+        response = requests.post(TOKEN_URL, timeout=TIMEOUT,
                                  params={'dhanClientId': client_id, 'pin': env['DHAN_PIN'], 'totp': totp})
         body = response.json()
     except (requests.RequestException, ValueError) as e:
@@ -182,10 +183,35 @@ def _token(fresh):
     return client_id, token
 
 
+def profile(fresh=False):
+    """Return token validity, active segments, data plan, DDPI and MTF account settings.
+
+    The cached access token is reused unless fresh=True. Raw responses and exception details are
+    omitted from errors because they may contain account data.
+    """
+    client_id, token = _token(fresh)
+    try:
+        response = requests.get(PROFILE_URL, timeout=TIMEOUT, allow_redirects=False, headers={
+            'dhanClientId': client_id, 'access-token': token,
+        })
+    except requests.RequestException:
+        raise RuntimeError('Dhan profile request failed: network error or timeout; try again later') from None
+    if response.status_code in (401, 403):
+        raise RuntimeError('Dhan profile request rejected; retry with profile(fresh=True)')
+    if response.status_code != 200:
+        raise RuntimeError(f'Dhan profile request failed (HTTP {response.status_code})')
+    try:
+        result = response.json()
+    except ValueError:
+        raise RuntimeError('Dhan profile request failed: invalid JSON response') from None
+    if (not isinstance(result, dict)
+            or str(result.get('dhanClientId', '')) != str(client_id)):
+        raise RuntimeError('Dhan profile request failed: invalid account profile')
+    return result
+
+
 if __name__ == '__main__':
-    client_id, token = _token(fresh=False)
-    login()
-    profile = requests.get(PROFILE_URL, timeout=15, headers={'access-token': token, 'dhanClientId': client_id}).json()
-    print(f"Dhan login ok. Token valid until {profile.get('tokenValidity')}. "
-          f"Data plan: {profile.get('dataPlan')} (valid: {profile.get('dataValidity')}). "
-          f"Segments: {profile.get('activeSegment')}")
+    result = profile()
+    print(f"Dhan login ok. Token valid until {result.get('tokenValidity')}. "
+          f"Data plan: {result.get('dataPlan')} (valid: {result.get('dataValidity')}). "
+          f"Segments: {result.get('activeSegment')}")

@@ -1,4 +1,4 @@
-"""Dhan login, offline: the network and .env are faked."""
+"""Dhan login and profile tests, offline: the network and .env are faked."""
 
 import json
 from datetime import datetime, timedelta
@@ -24,6 +24,11 @@ def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(dhan, 'TOKEN_FILE', tmp_path / 'token.json')
     monkeypatch.setattr(dhan, 'load_env', lambda keys: ENV)
     monkeypatch.setattr(dhan, '_client', None)
+    monkeypatch.setattr(
+        dhan.requests.sessions.Session,
+        'request',
+        lambda *args, **kwargs: pytest.fail('Tests must not contact Dhan'),
+    )
     calls = []
 
     def post(url, timeout, params):
@@ -74,3 +79,63 @@ def test_failed_login_names_the_reason_but_not_the_pin(setup, monkeypatch):
     with pytest.raises(RuntimeError) as error:
         dhan._token(fresh=True)
     assert '9999' not in str(error.value) and 'ConnectionError' in str(error.value)
+
+
+def test_profile_returns_dhans_answer(setup, monkeypatch):
+    answer = {'dhanClientId': '1000000001', 'dataPlan': 'Active', 'activeSegment': 'E, D'}
+    calls = []
+
+    def get(url, *, timeout, allow_redirects, headers):
+        calls.append((url, timeout, allow_redirects, headers))
+        return FakeResponse(answer)
+
+    monkeypatch.setattr(dhan.requests, 'get', get)
+    assert dhan.profile() == answer
+    assert calls == [(dhan.PROFILE_URL, 15, False, {
+        'dhanClientId': '1000000001', 'access-token': 'token1',
+    })]
+    assert len(setup) == 1
+
+
+@pytest.mark.parametrize('status', [401, 403])
+def test_profile_explains_a_rejected_token(setup, monkeypatch, status):
+    monkeypatch.setattr(dhan.requests, 'get', lambda *args, **kwargs: FakeResponse({'private': 'do-not-log'}, status))
+    with pytest.raises(RuntimeError, match=r'profile\(fresh=True\)'):
+        dhan.profile()
+
+
+@pytest.mark.parametrize('data', [None, [], {}, {'dhanClientId': ''}, {'dhanClientId': 'wrong-account'}])
+def test_profile_rejects_malformed_or_wrong_account_responses(setup, monkeypatch, data):
+    monkeypatch.setattr(dhan.requests, 'get', lambda *args, **kwargs: FakeResponse(data))
+    with pytest.raises(RuntimeError, match='invalid account profile'):
+        dhan.profile()
+
+
+@pytest.mark.parametrize('status', [302, 500])
+def test_profile_does_not_expose_error_body(setup, monkeypatch, status):
+    monkeypatch.setattr(dhan.requests, 'get', lambda *args, **kwargs: FakeResponse({'private': 'do-not-log'}, status))
+    with pytest.raises(RuntimeError, match=f'HTTP {status}') as error:
+        dhan.profile()
+    assert 'do-not-log' not in str(error.value)
+
+
+def test_profile_handles_invalid_json_without_exposing_it(setup, monkeypatch):
+    class InvalidJSON(FakeResponse):
+        def json(self):
+            raise ValueError('private response content')
+    monkeypatch.setattr(dhan.requests, 'get', lambda *args, **kwargs: InvalidJSON(None))
+    with pytest.raises(RuntimeError, match='invalid JSON') as error:
+        dhan.profile()
+    assert 'private response' not in str(error.value)
+    assert error.value.__suppress_context__
+
+
+@pytest.mark.parametrize('exception', [dhan.requests.Timeout, dhan.requests.ConnectionError])
+def test_profile_handles_network_errors_without_exposing_details(setup, monkeypatch, exception):
+    def get(*args, **kwargs):
+        raise exception('private request content')
+    monkeypatch.setattr(dhan.requests, 'get', get)
+    with pytest.raises(RuntimeError, match='network error or timeout') as error:
+        dhan.profile()
+    assert 'private request' not in str(error.value)
+    assert error.value.__suppress_context__

@@ -7,7 +7,7 @@ Algorithmic trading on Indian exchanges (NSE / BSE / MCX) with Zerodha (`kitecon
 ```
 utils/                     # infrastructure only, one sub-folder per category; import as `utils.<category>.<module>`
   core/                    #   env.py: load_env(), credentials from .env · run.py: start_run(), record(), try_record(), query(), runs' logs and databases in data/
-  brokers/                 #   api.py: get_broker(), require(), holding_quantity(); kite.py dhan.py fyers.py: login(), symbol(), holdings(), quotes(), candles(), symbol_master(), live_feed()
+  brokers/                 #   api.py: get_broker(), require(), holding_quantity(); kite.py dhan.py fyers.py: login(), symbol(), holdings(), quotes(), candles(), symbol_master(), live_feed(); dhan.py also profile()
   market_data/             #   yahoo.py: get_price(), candles() without a broker
   notifications/           #   telegram.py: send_message(), try_send(), read_messages()
   costs/                   #   charges.py: intraday_order_charges()
@@ -55,7 +55,7 @@ Keep the project this small:
 
 - Every key lives in `.env`, with a prefix per broker or service (`KITE_`, `DHAN_`, `FYERS_`, `TELEGRAM_`). `.env` is git-ignored: never commit, print or hardcode its values, and don't create a `config.json`.
 - Whenever you add a key to `.env`, add the same key name with no value to `.env.example` in the same change, under the matching comment. `.env.example` is committed and never holds a value.
-- VS Code loads `.env` into terminals (`python.terminal.useEnvFile`), so the `dhanhq` skill's helpers also find `DHAN_CLIENT_ID` / `DHAN_ACCESS_TOKEN`.
+- VS Code loads `.env` into terminals (`python.terminal.useEnvFile`), so the `dhanhq` skill's helpers also find the Dhan credentials.
 
 ## Server
 
