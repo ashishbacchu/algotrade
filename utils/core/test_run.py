@@ -1,4 +1,4 @@
-"""Tests for utils/core/run.py: each run's log and database in data/<strategy>/.
+"""Tests for utils/core/run.py: each run's log and database in data/strategies/<strategy>/.
 
 Run: .venv/bin/python -m pytest utils -q
 """

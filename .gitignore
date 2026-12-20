@@ -12,5 +12,5 @@ __pycache__/
 # macOS
 .DS_Store
 
-# Run logs and databases (prices, alerts, holdings) and broker tokens, mirroring strategies/: utils/run.py
+# Run logs and databases in data/strategies/ (utils/core/run.py), broker tokens and caches in data/historical/
 data/

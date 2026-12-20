@@ -4,7 +4,7 @@ Needs these keys in .env:
     DHAN_CLIENT_ID, DHAN_PIN, DHAN_TOTP_SECRET
 
 login() makes an access token from the PIN and the current TOTP (Dhan's generateAccessToken endpoint, no browser)
-and saves it to data/dhan/token.json (git-ignored, readable by this user only) until shortly before it expires
+and saves it to data/historical/dhan/token.json (git-ignored, readable by this user only) until shortly before it expires
 (tokens last 24 hours), so unattended scripts log in by themselves and only once a day.
 
 Run `.venv/bin/python -m utils.brokers.dhan` to log in now and see the account's data plan (live feed, depth and
@@ -27,7 +27,7 @@ from utils.core.env import ROOT, load_env
 from utils.brokers.api import _holding
 
 REQUIRED_KEYS = ['DHAN_CLIENT_ID', 'DHAN_PIN', 'DHAN_TOTP_SECRET']
-FOLDER = ROOT / 'data' / 'dhan'  # git-ignored
+FOLDER = ROOT / 'data' / 'historical' / 'dhan'  # git-ignored
 TOKEN_FILE = FOLDER / 'token.json'
 TOKEN_URL = 'https://auth.dhan.co/app/generateAccessToken'
 PROFILE_URL = 'https://api.dhan.co/v2/profile'

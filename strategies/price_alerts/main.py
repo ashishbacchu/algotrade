@@ -27,8 +27,8 @@ reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID from .env. BROKER selects holdings
 This file is the run loop; the rules and message texts are in alerts.py, and reading the
 watchlist is in watchlist.py.
 
-Each run writes data/price_alerts/<start time>.log, and saves data for later analysis next to it in
-data/price_alerts/<start time>.db (utils.core.run):
+Each run writes data/strategies/price_alerts/<start time>.log, and saves data for later analysis next to it in
+data/strategies/price_alerts/<start time>.db (utils.core.run):
     runs      start and end of the run, and how it ended
     prices    every price check
     alerts    every alert sent (also what stops an alert from repeating, read from every run's database)
@@ -63,7 +63,7 @@ from utils.core.run import query, start_run, try_record
 from utils.market_data import yahoo
 from utils.notifications.telegram import send_message, try_send
 
-STRATEGY = 'price_alerts'  # names its folder in data/
+STRATEGY = 'price_alerts'  # names its folder in data/strategies/
 BROKER = 'kite'  # 'kite', 'dhan' or 'fyers': holdings and, if selected, prices
 PRICE_SOURCE = 'yahoo'  # 'yahoo' or 'broker'; Kite Personal cannot supply quotes
 EXCHANGE = 'NSE'

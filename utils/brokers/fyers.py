@@ -8,7 +8,7 @@
 
 The Standard (free) plan allows 100 live-feed symbols in total and 50 data requests a minute.
 
-The day's access token is saved to data/fyers/token.json (git-ignored), so scripts log in once a day.
+The day's access token is saved to data/historical/fyers/token.json (git-ignored), so scripts log in once a day.
 Run `.venv/bin/python -m utils.brokers.fyers` to log in now (cron does this at 08:45); a failure goes to Telegram.
 """
 
@@ -32,7 +32,7 @@ REQUIRED_KEYS = [
     "FYERS_ID", "FYERS_PIN", "FYERS_TOTP_SECRET", "FYERS_CLIENT_ID",
     "FYERS_SECRET_KEY", "FYERS_REDIRECT_URI",
 ]
-FOLDER = ROOT / "data" / "fyers"  # git-ignored: today's token, the candle cache and the SDK's own logs
+FOLDER = ROOT / "data" / "historical" / "fyers"  # git-ignored: today's token, the candle cache and the SDK's own logs
 TOKEN_FILE = FOLDER / "token.json"
 CACHE = FOLDER / "candles.db"
 MAX_DAYS = 90  # days per history request (Fyers allows 100 for intraday resolutions)
@@ -216,7 +216,7 @@ def candles(symbol, resolution, start, end):
     """Candles from start to end (dates, both included) as a DataFrame: time, open, high, low, close, volume.
 
     symbol is a Fyers symbol ('NSE:SBIN-EQ', 'NSE:NIFTY50-INDEX'); resolution '1', '5', '15', '60', 'D', ...
-    Days before today are cached in data/fyers/candles.db, so asking again costs no requests. Today's candles
+    Days before today are cached in data/historical/fyers/candles.db, so asking again costs no requests. Today's candles
     are always fetched fresh and include the candle still forming.
     """
     today = date.today()

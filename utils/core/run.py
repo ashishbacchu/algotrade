@@ -1,9 +1,9 @@
-"""A strategy run's log and data, side by side in data/<strategy>/ and named by the run's start time:
+"""A strategy run's log and data, side by side in data/strategies/<strategy>/ and named by the run's start time:
 
-    data/price_alerts/2026-12-14_09-10-00.log   what happened during the run, to read
-    data/price_alerts/2026-12-14_09-10-00.db    what it saw and did (prices, alerts, orders), as SQLite tables
+    data/strategies/price_alerts/2026-12-14_09-10-00.log   what happened during the run, to read
+    data/strategies/price_alerts/2026-12-14_09-10-00.db    what it saw and did (prices, alerts, orders), as SQLite tables
 
-data/ mirrors strategies/ and is git-ignored, because it holds your prices, alerts and holdings. Back it up
+data/strategies/ mirrors strategies/ and is git-ignored, because it holds your prices, alerts and holdings. Back it up
 off the server now and then. Logs older than 90 days are deleted at the start of each run; databases are
 kept, because strategies read their earlier runs (for example, so an alert is never sent twice).
 
@@ -13,7 +13,7 @@ kept, because strategies read their earlier runs (for example, so an alert is ne
     query('price_alerts', 'SELECT symbol, price FROM alerts')   # every run's database, oldest first
 
 A strategy's other scripts keep their runs in a sub-folder: start_run('orb_alerts/backtest') writes to
-data/orb_alerts/backtest/. Read the data with pandas:
+data/strategies/orb_alerts/backtest/. Read the data with pandas:
 
     import pandas as pd
     from utils.core.run import query
@@ -29,7 +29,7 @@ from datetime import datetime
 
 from utils.core.env import ROOT
 
-DATA = ROOT / 'data'
+DATA = ROOT / 'data' / 'strategies'  # each strategy's runs; brokers' files are in data/historical/
 KEEP_LOG_DAYS = 90  # older log files of the same strategy are deleted at the start of each run
 
 log = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def _check_name(name):
 
 
 def folder(strategy):
-    """data/<strategy>/ for a name like 'price_alerts' or 'orb_alerts/backtest' (it may not exist yet)."""
+    """data/strategies/<strategy>/ for a name like 'price_alerts' or 'orb_alerts/backtest' (it may not exist yet)."""
     return DATA.joinpath(*(_check_name(part) for part in strategy.split('/')))
 
 
@@ -87,7 +87,7 @@ def _stop(signum, frame):
 
 
 def record(strategy, run_id, table, rows):
-    """Append one row (a dict) or several (a list of dicts) to `table` in the run's database, data/<strategy>/<run_id>.db.
+    """Append one row (a dict) or several (a list of dicts) to `table` in the run's database, data/strategies/<strategy>/<run_id>.db.
 
     Each row gets a `time` column (now, IST) unless it has one. Missing folders, tables and columns are added.
     """

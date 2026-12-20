@@ -24,7 +24,7 @@ Stops and targets are checked on completed candles, so an alert can come up to 5
 
 This file is the run loop; the rules, the trade replay and the alert texts are in rules.py.
 
-Each run writes data/orb_alerts/<start time>.log, and saves to <start time>.db next to it (utils.core.run):
+Each run writes data/strategies/orb_alerts/<start time>.log, and saves to <start time>.db next to it (utils.core.run):
     runs      start and end of the run
     alerts    every alert sent (also what stops an alert from repeating, read from every run's database)
     trades    the day's paper trades, at the end of the run
@@ -78,7 +78,7 @@ BACKTEST_SOURCE = BROKER  # or 'yahoo' for limited recent data
 BACKTEST_DAYS = 365
 BACKTEST_SYMBOLS = 0  # 0 = all
 
-STRATEGY = 'orb_alerts'  # names its folder in data/
+STRATEGY = 'orb_alerts'  # names its folder in data/strategies/
 DELAY = 15  # seconds after a candle closes before fetching it, so Fyers has finished it
 FIRST_ROUND = clock(9, 30)  # the opening range is complete
 LAST_ROUND = clock(15, 15)  # the 15:10 time exits are known

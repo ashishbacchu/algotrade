@@ -18,8 +18,12 @@ strategies/
     <topic>.py             # the strategy's own functions (rules, signals, messages), used by the main file
     *.csv                  # its inputs (watchlist, universe)
     test_*.py              # its tests, if any
-data/                      # git-ignored, mirrors strategies/
-  <strategy>/              # <start time>.log and <start time>.db for every run
+data/                      # git-ignored
+  strategies/              #   mirrors strategies/
+    <strategy>/            #     <start time>.log and <start time>.db for every run
+  historical/              #   brokers' own files: daily tokens, candle cache, symbol masters, SDK logs
+    <broker>/              #     data/historical/fyers/candles.db, data/historical/dhan/token.json
+  cron.log                 #   crashes before a run's log starts
 .env                       # credentials, git-ignored
 .env.example               # the same key names without values, committed
 requirements.txt           # exact versions of everything in .venv, rewritten on every commit
@@ -39,7 +43,7 @@ Keep the project this small:
 - Strategy helpers take settings explicitly; optional defaults resolve `main.py` settings at call time, never copy a second set of constants or capture mutable settings in default arguments. Keep rule explanations in the entry point's docstring so it is the starting point for analysis.
 - Select brokers with `from utils.brokers.api import get_broker, require` and `broker = get_broker(BROKER)`. Use the same names and signatures on each broker module: `login(fresh=False)`, `symbol(name, exchange='NSE')`, `holdings()`, `quotes(symbols)`, `candles(symbol, resolution, start, end)`, `symbol_master(segment)`, `live_feed(depth_symbols, quote_symbols, on_depth, on_quote, on_error=None)`. Validate required `CAPABILITIES` before login. The derivatives-master and depth-feed adapters are currently Fyers-only; Kite/Dhan reject those explicitly. Cash/index candles and quotes require the selected broker's data permissions; never silently switch brokers. Holdings share a normalized schema with total quantity (including T1) and unavailable valuation fields set to None. `PRICE_SOURCE = 'yahoo'` remains the explicit default for price alerts because Kite Personal has no quotes.
 - Run a strategy from the project root: `.venv/bin/python strategies/<strategy>/main.py`. Its other scripts (such as a backtest) sit in the same folder and run the same way.
-- Every run calls `start_run('<strategy>')` first, which logs to `data/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
+- Every run calls `start_run('<strategy>')` first, which logs to `data/strategies/<strategy>/<start time>.log` and returns the run ID. Save anything worth analysing later (prices, signals, alerts, orders) with `record('<strategy>', run_id, table, rows)`, into `data/strategies/<strategy>/<start time>.db`. Read across runs (for example, so an alert is never sent twice) with `query('<strategy>', sql)`. A strategy's other scripts use a sub-folder: `start_run('orb_alerts/backtest')`.
 - An unattended strategy must keep running when Telegram or the database hiccups: send with `try_send(text)` and save with `try_record(...)`, which log the problem and return False instead of raising. `start_run()` also turns a stop request (pkill, timeout) into `KeyboardInterrupt`, so one `except KeyboardInterrupt:` handles Ctrl+C and stops alike. Don't copy these helpers into strategies.
 - A new idea starts as `strategies/<name>/` holding just `<name>.ipynb` to practise in. It becomes a deployed strategy once it has its main file `main.py` and a cron job on the server; nothing deploys from notebooks. Keep a notebook's own logic out of `utils/` too, and import the strategy's topic files rather than copying them.
 - Tests sit next to the code they test, as `test_*.py` (`strategies/<strategy>/`, `utils/<category>/`), and run offline: fake Telegram, brokers, prices and the clock with pytest's `monkeypatch`, and point `utils.core.run.DATA` at `tmp_path`. Run all of them with `.venv/bin/python -m pytest -q` after every change to code and before every commit; a change to a strategy's rules or a `utils/` module comes with a test for it. Never keep tests or check scripts outside the project folder.
@@ -89,9 +93,9 @@ This code can trade a live account with real money.
 ## Learnings
 
 - Broker APIs return empty lists when there's nothing to show (no positions today, no holdings). `pd.DataFrame([])` has no columns, so check `df.empty` before selecting columns.
-- Kite and Dhan access tokens expire daily. Broker `login(fresh=True)` bypasses the cached client; Dhan uses PIN/TOTP and saves its daily token privately in data/dhan/. Data access still requires an active plan.
+- Kite and Dhan access tokens expire daily. Broker `login(fresh=True)` bypasses the cached client; Dhan uses PIN/TOTP and saves its daily token privately in data/historical/dhan/. Data access still requires an active plan.
 - The Kite API app is on the free Personal plan: `ltp`, `quote`, `ohlc` and historical data raise `PermissionException: Insufficient permission`. Holdings, positions and orders work, and `holdings()` includes a live `last_price`.
 - Fyers' Standard plan allows 50 API requests a minute (error -360 above it). `utils.brokers.fyers` spaces history requests 1.25 s apart; scripts that poll many symbols should narrow the list after the first pass.
 - Jupyter runs a notebook from the notebook's own folder, so paths relative to the project root break. Import from `utils` and `strategies` instead.
-- After `start_run()`, an uncaught exception is written to the run's log, not the terminal. If a strategy stops silently, read the newest `data/<strategy>/*.log`.
+- After `start_run()`, an uncaught exception is written to the run's log, not the terminal. If a strategy stops silently, read the newest `data/strategies/<strategy>/*.log`.
 - Printing a huge object (all 40,000 NFO instruments) in a notebook leaves the output blank in VS Code and bloats the `.ipynb`. Show a DataFrame or a filtered slice instead.

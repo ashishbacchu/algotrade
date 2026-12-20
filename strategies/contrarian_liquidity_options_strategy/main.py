@@ -18,7 +18,7 @@ Differences from the PDF, because of the free Fyers data: 5 depth levels per sid
 stocks that fit the 100-symbol feed limit (FEED_SYMBOL_LIMIT). Depth messages carry no exchange time, so they are
 stamped on arrival. Treat results as a test of the idea, not of the PDF's calibration.
 
-Each run writes data/contrarian_liquidity_options_strategy/<start time>.log and saves to <start time>.db
+Each run writes data/strategies/contrarian_liquidity_options_strategy/<start time>.log and saves to <start time>.db
 (utils.core.run):
     runs          start and end of the run
     universe      the stocks watched today
@@ -136,7 +136,7 @@ PARAMS = {
     'futures_stop': 0.021,  # θ60
 }
 
-STRATEGY = 'contrarian_liquidity_options_strategy'  # names its folder in data/
+STRATEGY = 'contrarian_liquidity_options_strategy'  # names its folder in data/strategies/
 FEED_SYMBOL_LIMIT = 100  # Fyers Standard plan; 5,000 on Prime (then raise it to fit every F&O stock)
 SCAN_START, SCAN_END = clock(9, 16), clock(12, 58)  # scans: every even minute (2.1)
 MARKET_CLOSE = clock(15, 30)
